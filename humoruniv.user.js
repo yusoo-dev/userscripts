@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.1
+// @version      1.48.2
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.1';
+  const SCRIPT_VERSION = '1.48.2';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -956,6 +956,22 @@
   }
 
   // user=true: 사용자가 버튼을 눌러 직접 요청한 검색(검색 목록을 여는 것과 같은 1회) → 간격 제한 없이 허용(차단 중엔 불가)
+  // 페이지 문자셋 판별: 사이트가 EUC-KR → UTF-8로 바뀌는 중이라 고정하면 글자가 깨짐.
+  //  ① 응답 헤더 charset ② 문서 <meta charset> ③ UTF-8로 깨짐 없이 읽히면 UTF-8, 아니면 EUC-KR
+  function decodeHtml(buf, contentType) {
+    const pick = (cs) => {
+      cs = String(cs || '').toLowerCase().replace(/^(ks_c_5601-1987|cp949|x-windows-949)$/, 'euc-kr');
+      return /^(utf-?8|euc-kr)$/.test(cs) ? cs : '';
+    };
+    let cs = pick((String(contentType || '').match(/charset=([\w-]+)/i) || [])[1]);
+    if (!cs) {
+      const head = new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 4096)));
+      cs = pick((head.match(/<meta[^>]+charset=["']?([\w-]+)/i) || [])[1]);
+    }
+    if (!cs) { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { cs = 'euc-kr'; } }
+    try { return new TextDecoder(cs).decode(buf); } catch { return new TextDecoder().decode(buf); }
+  }
+
   async function fetchDoc(url, user = false) {
     url = utf8SearchUrl(url); // 예전 EUC-KR 검색 주소(저장된 이어 읽기 목록 등)도 UTF-8로
     if (isSearchUrl(url)) {
@@ -968,7 +984,7 @@
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
     let html;
-    try { html = new TextDecoder('euc-kr').decode(buf); } catch { html = new TextDecoder().decode(buf); }
+    html = decodeHtml(buf, res.headers?.get?.('content-type'));
     if (/잦은\s*검색이\s*제한/.test(html)) {
       store2.set('uw-search-block-until', Date.now() + SEARCH_BLOCK_MS);
       throw new Error('search-blocked');
@@ -2540,7 +2556,14 @@
     return found ? { at: Date.now(), listUrl, firstPg: 1, lastPg, pageLinks, items } : null;
   }
   function loadNavList() {
-    try { return JSON.parse(sessionStorage.getItem(NAV_KEY(table)) || 'null'); } catch { return null; }
+    let ctx = null;
+    try { ctx = JSON.parse(sessionStorage.getItem(NAV_KEY(table)) || 'null'); } catch { return null; }
+    // 예전 버전이 문자셋을 잘못 읽어 깨진 제목(�)으로 저장한 목록은 버리고 새로 만듦
+    if (ctx?.items?.some((it) => /\uFFFD/.test(`${it.title || ''}${it.nick || ''}`))) {
+      try { sessionStorage.removeItem(NAV_KEY(table)); } catch {}
+      return null;
+    }
+    return ctx;
   }
 
   // 목록 페이지 하나를 받아서(EUC-KR) 필터 통과 글 목록으로 변환. 글이 하나도 없으면 null(끝).
