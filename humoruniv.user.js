@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.4
+// @version      1.48.5
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.4';
+  const SCRIPT_VERSION = '1.48.5';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1115,6 +1115,26 @@
     dlog(`known+ ${key} → ${cur.size}개`);
     return true;
   }
+  // 확실한 목록 조각(최신부터 이어진 범위)을 받았을 때: 그 범위(minN 이상)에 있었는데 지금 없는 번호는
+  // 옮겨감(웃긴자료로 승격)·삭제·차단·ai 숨김 등 → 모음에서 제거(안 그러면 읽을 수 없는 글 때문에 빨간 점이 남음)
+  function pruneKnown(key, present, minN) {
+    if (!key.split('|')[1] || !minN) return false;
+    const known = (store2.get(`uw-known:${key}`) || []).map(Number);
+    const keep = known.filter((n) => n < minN || present.has(n));
+    if (keep.length === known.length) return false;
+    store2.set(`uw-known:${key}`, keep);
+    dlog(`known- ${key}: ${known.filter((n) => !keep.includes(n)).join(',')}`);
+    return true;
+  }
+  // 받은 목록 페이지(1쪽, 최신부터)로 모음 갱신: 보이는 글 추가 + 범위 안에서 사라진 글 제거
+  function syncKnownFromRows(key, rows, t, hideAi, blocked) {
+    const nums = rows.map((el) => Number(postNum(el)) || 0).filter(Boolean);
+    if (!nums.length) return;
+    const vis = rows.filter((el) => rowVisibleFor(el, t, hideAi, blocked)).map((el) => Number(postNum(el)) || 0);
+    addKnown(key, vis);
+    pruneKnown(key, new Set(vis), Math.min(...nums));
+  }
+
   // 마지막으로 읽은 글보다 새로운 안 읽은 글이 있는지
   function knownHasNew(key) {
     const t = key.split('|')[0];
@@ -1139,6 +1159,8 @@
     const read = readSetFor(t);
     const base = new URL(`/board/list.html?table=${t}`, location.href).href;
     let pageLinks = {};
+    const present = Object.fromEntries(conf.map((c) => [c.k, new Set()]));
+    let minScanned = 0;
     for (let pg = 1; pg <= NEW_SCAN_MAX_PAGES; pg++) {
       const url = pg === 1 ? base : (pageLinks[String(pg)] || setPg(base, pg));
       const doc = await fetchDoc(url);
@@ -1147,6 +1169,10 @@
       pageLinks = { ...collectPageLinks(doc, url), ...pageLinks };
       for (const el of rows) {
         const n = Number(postNum(el)) || 0;
+        if (n && (!minScanned || n < minScanned)) minScanned = n;
+        for (const c of conf) {
+          if (c.kw && n && titleOf(el).includes(c.kw) && rowVisibleFor(el, t, c.hideAi, blocked)) present[c.k].add(n);
+        }
         for (const c of conf) {
           const r = result[c.k];
           if (r.done) continue;
@@ -1160,6 +1186,7 @@
       }
       if (conf.every((c) => result[c.k].done)) break;
     }
+    for (const c of conf) if (c.kw) { addKnown(c.k, [...present[c.k]]); pruneKnown(c.k, present[c.k], minScanned); }
     return result;
   }
 
@@ -1221,7 +1248,7 @@
     const hideAi = hideAiFor(`?table=${t}&sk=${sk}`);
     const read = readSetFor(t);
     let has = false, hit = 0;
-    addKnown(key, [...doc.querySelectorAll('.post_item')].filter((el) => rowVisibleFor(el, t, hideAi, blocked)).map(postNum));
+    syncKnownFromRows(key, [...doc.querySelectorAll('.post_item')], t, hideAi, blocked);
     for (const el of doc.querySelectorAll('.post_item')) {
       const n = Number(postNum(el)) || 0;
       if (n <= seen) break;
@@ -1255,7 +1282,7 @@
     const blocked = blockedNicksFor(table);
     const hideAi = hideAiFor(location.href);
     let has = false, hit = 0;
-    addKnown(key, [...document.querySelectorAll('.post_item')].filter((el) => rowVisibleFor(el, table, hideAi, blocked)).map(postNum));
+    syncKnownFromRows(key, [...document.querySelectorAll('.post_item')], table, hideAi, blocked);
     for (const el of document.querySelectorAll('.post_item')) {
       const n = Number(postNum(el)) || 0;
       if (!n || n <= seen) break;
@@ -2485,6 +2512,7 @@
         }
         const rows = [...doc.querySelectorAll('.post_item')];
         if (!rows.length) break;
+        if (pg === 1 && listUrl === searchUrl) syncKnownFromRows(listKey(t, sk), rows, t, hideAi, blocked);
         pageLinks = { ...collectPageLinks(doc, url), ...pageLinks };
         lastPg = pg;
         for (const el of rows) {
