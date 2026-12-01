@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.2
+// @version      1.48.3
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.2';
+  const SCRIPT_VERSION = '1.48.3';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1048,91 +1048,22 @@
    */
   const UNREAD_MAX_PAGES = 10;
 
+  // 빨간 점일 때 누르면: 그 목록에서 마지막으로 읽은 글로 바로 이동(목록을 받지 않음 → 빠르고 실패 없음).
+  //  ㅇㅎ·ㅎㅂ는 검색 조건을 붙여 열어서 그 글의 이전글·다음글도 검색 목록 기준으로 이어짐.
   async function goListUnread(key, btn) {
     const [t, sk] = key.split('|');
-    const listUrl = new URL(sk
-      ? `/board/list.html?table=${t}&st=subject&searchday=${SEARCH_DAY}&sk=${skUrl(sk)}`
-      : `/board/list.html?table=${t}`, location.href).href;
-    // 검색 목록(ㅇㅎ·ㅎㅂ)도 검색 대신 일반 목록을 훑으며 제목으로 거름(검색 제한 회피)
-    const kw = kwFromSk(sk);
-    const scanUrl = new URL(`/board/list.html?table=${t}`, location.href).href;
-    const maxPages = kw ? UNREAD_MAX_PAGES * 2 : UNREAD_MAX_PAGES;
+    const listUrl = sk ? buildSearchUrl(sk) : `/board/list.html?table=${t}`;
     const seen = Number(store2.get(`uw-seen:${key}`)) || 0;
     if (!seen) { location.href = listUrl; return; }
-
-    const span = btn?.querySelector('span');
-    const label = span?.textContent;
+    if (isRead && table === t && Number(params.get('number')) === seen) return; // 이미 그 글
+    // 저장된 이어 읽기 목록에 그 글이 없으면 버림 → 그 글 화면에서 알맞은 목록을 새로 만듦
     try {
-      const blocked = blockedNicksFor(t);
-      const hideAi = hideAiFor(listUrl);
-      const readNow = readSetFor(t);
-      const items = [];
-      let pageLinks = {};
-      let lastPg = 1;
-      let target = -1; // 안 읽은 가장 오래된 글의 items 인덱스
-      let boundary = false;
-      // ㅇㅎ·ㅎㅂ: 누를 때 검색 결과로 1회 확인(정확, 사용자 동작 1회 = 검색 1회). 검색이 막혔으면 일반 목록 훑기.
-      let viaSearch = !!kw && Date.now() >= (Number(store2.get('uw-search-block-until')) || 0);
-      const base = () => (viaSearch ? listUrl : scanUrl);
-      for (let pg = 1; pg <= (viaSearch ? 5 : maxPages); pg++) {
-        const url = pg === 1 ? base() : (pageLinks[String(pg)] || setPg(base(), pg));
-        let doc;
-        try { doc = await fetchDoc(url, viaSearch); }
-        catch (e) {
-          if (!viaSearch || pg > 1) throw e;
-          viaSearch = false; pg = 0; continue; // 검색 실패 → 일반 목록으로 처음부터
-        }
-        const rows = [...doc.querySelectorAll('.post_item')];
-        if (!rows.length) break;
-        pageLinks = { ...collectPageLinks(doc, url), ...pageLinks };
-        lastPg = pg;
-        let reached = false;
-        for (const el of rows) {
-          // 검색어가 없는 글이라도 번호로 경계(마지막으로 읽은 글 위치)는 판정
-          if (kw && !titleOf(el).includes(kw)) {
-            if (!reached && (Number(postNum(el)) || 0) <= seen) { reached = true; boundary = true; target = items.length - 1; }
-            continue;
-          }
-          if (!rowVisibleFor(el, t, hideAi, blocked)) continue;
-          const it = rowToItem(el, url, t);
-          if (!it || items.some((x) => x.n === it.n)) continue;
-          // 경계 = 이 목록에서 읽은 가장 최신 글(최근과 동일: 그 바로 다음 글로 이동)
-          if (!reached && Number(it.n) <= seen) { reached = true; boundary = true; target = items.length - 1; }
-          items.push(it); // 경계 페이지는 끝까지 모아 둠(▼ 이전글 연결용)
-        }
-        if (reached) break;
-      }
-      if (!boundary) target = items.length - 1; // 경계 못 찾음(최대 페이지 초과) → 받은 것 중 가장 오래된 글
-      // 다른 목록에서 이미 읽은 글은 건너뜀(경계 위쪽에서 가장 오래된 '안 읽은' 글)
-      if (kw) addKnown(key, items.map((it) => it.n));
-      const read = readSetFor(t);
-      const lastIdx = boundary ? target + 1 : -1; // 마지막으로 읽은 글(경계)
-      while (target >= 0 && read.has(items[target].n)) target--;
-      if (target < 0) {
-        // 안 읽은 글 없음 → 최근과 같이 마지막으로 읽은 글로(표시도 끔). 그 글을 보고 있으면 그대로.
-        store2.set(`uw-new:${key}`, { at: Date.now(), has: false });
-        try { localStorage.removeItem(`uw-srch:${key}`); } catch {}
-        applyNewMarks();
-        const last = items[lastIdx];
-        if (span) span.textContent = label;
-        if (!last) { location.href = listUrl; return; }
-        if (isRead && table === t && params.get('number') === last.n) return;
-        saveNavCtx({ at: Date.now(), listUrl: base(), kw, hideAi, progressKey: key,
-          firstPg: 1, lastPg, pageLinks, items }, t);
-        location.href = last.href;
-        return;
-      }
-      saveNavCtx({ at: Date.now(), listUrl: base(), kw, hideAi, progressKey: key,
-        firstPg: 1, lastPg, pageLinks, items }, t);
-      // 마지막으로 읽은 글로 이동(▲ 다음글로 이어 읽기). 경계를 못 찾았으면 안 읽은 가장 오래된 글로.
-      const dest = items[lastIdx] || items[target];
-      if (span) span.textContent = label;
-      if (isRead && table === t && params.get('number') === dest.n) return;
-      location.href = dest.href;
-    } catch {
-      if (span) span.textContent = label;
-      location.href = listUrl;
-    }
+      const ctx = JSON.parse(sessionStorage.getItem(NAV_KEY(t)) || 'null');
+      if (!ctx?.items?.some((it) => it.n === String(seen))) sessionStorage.removeItem(NAV_KEY(t));
+    } catch {}
+    location.href = sk
+      ? `/board/read.html?table=${t}&st=subject&searchday=${SEARCH_DAY}&sk=${skUrl(sk)}&number=${seen}`
+      : `/board/read.html?table=${t}&number=${seen}`;
   }
 
   async function checkListNew(key) {
@@ -2527,7 +2458,12 @@
   const BOARD_CTX_MAX_PAGES = 15;
   async function buildBoardCtx(cur) {
     const curN = Number(cur);
-    const listUrl = new URL(`/board/list.html?table=${encodeURIComponent(table)}`, location.href).href;
+    // 검색 조건이 붙은 글(ㅇㅎ·ㅎㅂ 등)이면 그 검색 목록 기준으로 만듦(검색이 막혔으면 게시판 목록)
+    const sk = currentRawSk();
+    const searchUrl = sk ? new URL(buildSearchUrl(sk), location.href).href : '';
+    const plainUrl = new URL(`/board/list.html?table=${encodeURIComponent(table)}`, location.href).href;
+    let listUrl = searchUrl || plainUrl;
+    const hideAi = sk ? hideAiFor(location.href) : false;
     const blocked = blockedNicksFor(table);
     const self = { n: String(cur), href: location.href.replace(/#.*$/, ''), title: '', ok: 0, notok: null, nick: '', tmp: true };
     const items = [];
@@ -2535,9 +2471,14 @@
     let lastPg = 1;
     let found = false;
     try {
-      for (let pg = 1; pg <= BOARD_CTX_MAX_PAGES; pg++) {
+      for (let pg = 1; pg <= (listUrl === searchUrl ? 5 : BOARD_CTX_MAX_PAGES); pg++) { // 검색은 최대 5쪽(검색 제한 방지)
         const url = pg === 1 ? listUrl : (pageLinks[String(pg)] || setPg(listUrl, pg));
-        const doc = await fetchDoc(url);
+        let doc;
+        try { doc = await fetchDoc(url, listUrl === searchUrl); }
+        catch (e) {
+          if (listUrl !== searchUrl || pg > 1) throw e;
+          listUrl = plainUrl; pg = 0; continue; // 검색 실패 → 게시판 목록으로
+        }
         const rows = [...doc.querySelectorAll('.post_item')];
         if (!rows.length) break;
         pageLinks = { ...collectPageLinks(doc, url), ...pageLinks };
@@ -2545,7 +2486,7 @@
         for (const el of rows) {
           const it = rowToItem(el, url, table);
           if (!it || items.some((x) => x.n === it.n)) continue;
-          const vis = rowVisibleFor(el, table, false, blocked);
+          const vis = rowVisibleFor(el, table, hideAi, blocked);
           if (!found && it.n === String(cur)) { found = true; if (!vis) it.tmp = true; items.push(it); continue; }
           if (!found && Number(it.n) < curN) { found = true; items.push(self); } // 목록에 안 보이는 글(삭제 등) 자리
           if (vis) items.push(it);
@@ -2553,7 +2494,8 @@
         if (found) break; // 현재 글이 있는 페이지까지(나머지는 extendNav가 이어 받음)
       }
     } catch { return null; }
-    return found ? { at: Date.now(), listUrl, firstPg: 1, lastPg, pageLinks, items } : null;
+    const extra = listUrl === searchUrl ? { hideAi, progressKey: listKey(table, sk) } : {};
+    return found ? { at: Date.now(), listUrl, firstPg: 1, lastPg, pageLinks, items, ...extra } : null;
   }
   function loadNavList() {
     let ctx = null;
