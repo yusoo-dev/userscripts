@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.3
+// @version      1.48.4
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.3';
+  const SCRIPT_VERSION = '1.48.4';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1061,6 +1061,7 @@
       const ctx = JSON.parse(sessionStorage.getItem(NAV_KEY(t)) || 'null');
       if (!ctx?.items?.some((it) => it.n === String(seen))) sessionStorage.removeItem(NAV_KEY(t));
     } catch {}
+    try { sessionStorage.setItem('uw-jump', JSON.stringify({ key, n: seen, at: Date.now() })); } catch {}
     location.href = sk
       ? `/board/read.html?table=${t}&st=subject&searchday=${SEARCH_DAY}&sk=${skUrl(sk)}&number=${seen}`
       : `/board/read.html?table=${t}&number=${seen}`;
@@ -2456,16 +2457,19 @@
   // 게시판 목록(일반, 1페이지부터)을 받아 현재 글 위치까지 필터 기준 순서를 만듦.
   // 현재 글이 필터에 걸린 글이어도 이웃 계산을 위해 자리표시(tmp)로 넣음.
   const BOARD_CTX_MAX_PAGES = 15;
-  async function buildBoardCtx(cur) {
-    const curN = Number(cur);
+  // t·skIn: 다른 게시판/검색 기준으로 만들 때(예: ㅇㅎ 글이 웃긴자료로 옮겨간 경우 → 대기자료 ㅇㅎ 검색 기준)
+  async function buildBoardCtx(cur, t = table, skIn = null, posN = null) {
+    const curN = Number(posN || cur); // 목록에서의 자리(옮겨간 글은 원래 번호 기준)
+    const cross = t !== table;
     // 검색 조건이 붙은 글(ㅇㅎ·ㅎㅂ 등)이면 그 검색 목록 기준으로 만듦(검색이 막혔으면 게시판 목록)
-    const sk = currentRawSk();
+    const sk = skIn ?? currentRawSk();
     const searchUrl = sk ? new URL(buildSearchUrl(sk), location.href).href : '';
-    const plainUrl = new URL(`/board/list.html?table=${encodeURIComponent(table)}`, location.href).href;
+    const plainUrl = new URL(`/board/list.html?table=${encodeURIComponent(t)}`, location.href).href;
     let listUrl = searchUrl || plainUrl;
-    const hideAi = sk ? hideAiFor(location.href) : false;
-    const blocked = blockedNicksFor(table);
-    const self = { n: String(cur), href: location.href.replace(/#.*$/, ''), title: '', ok: 0, notok: null, nick: '', tmp: true };
+    const hideAi = sk ? hideAiFor(`?table=${t}&sk=${sk}`) : false;
+    const blocked = blockedNicksFor(t);
+    // 다른 게시판으로 옮겨간 글은 목록에 없으므로 자리표시를 저장해 둠(새로고침해도 유지)
+    const self = { n: String(cur), href: location.href.replace(/#.*$/, ''), title: '', ok: 0, notok: null, nick: '', tmp: !cross };
     const items = [];
     let pageLinks = {};
     let lastPg = 1;
@@ -2484,17 +2488,18 @@
         pageLinks = { ...collectPageLinks(doc, url), ...pageLinks };
         lastPg = pg;
         for (const el of rows) {
-          const it = rowToItem(el, url, table);
+          const it = rowToItem(el, url, t);
           if (!it || items.some((x) => x.n === it.n)) continue;
-          const vis = rowVisibleFor(el, table, hideAi, blocked);
+          const vis = rowVisibleFor(el, t, hideAi, blocked);
           if (!found && it.n === String(cur)) { found = true; if (!vis) it.tmp = true; items.push(it); continue; }
+          if (!found && Number(it.n) === curN) { found = true; items.push(self); continue; } // 옮겨가 번호가 바뀐 같은 글
           if (!found && Number(it.n) < curN) { found = true; items.push(self); } // 목록에 안 보이는 글(삭제 등) 자리
           if (vis) items.push(it);
         }
         if (found) break; // 현재 글이 있는 페이지까지(나머지는 extendNav가 이어 받음)
       }
     } catch { return null; }
-    const extra = listUrl === searchUrl ? { hideAi, progressKey: listKey(table, sk) } : {};
+    const extra = listUrl === searchUrl ? { hideAi, progressKey: listKey(t, sk) } : {};
     return found ? { at: Date.now(), listUrl, firstPg: 1, lastPg, pageLinks, items, ...extra } : null;
   }
   function loadNavList() {
@@ -2626,15 +2631,24 @@
     let ctx = loadNavList();
     const cur = params.get('number');
     document.documentElement.dataset.uwNav = '1';
+    // ㅇㅎ·ㅎㅂ 버튼으로 온 글: 글이 웃긴자료 등으로 옮겨가 게시판이 바뀌었어도 그 검색 목록 기준으로
+    let jump = null;
+    try { jump = JSON.parse(sessionStorage.getItem('uw-jump') || 'null'); } catch {}
+    // 옮겨간 글은 번호가 바뀔 수 있음 → 번호 대신 '버튼 누른 직후 처음 연 글'로 판단(한 번만 사용)
+    const viaJump = !!jump && (String(jump.n) === cur || jump.cur === cur || (!jump.used && Date.now() - jump.at < 30 * 1000));
+    if (viaJump && !jump.used) { try { sessionStorage.setItem('uw-jump', JSON.stringify({ ...jump, used: true, cur })); } catch {} }
+    if (viaJump && ctx && ctx.progressKey !== jump.key) ctx = null; // 다른 목록 기준이면 새로 만듦
     if (!ctx?.items || ctx.items.findIndex((it) => it.n === cur) < 0) {
       // 저장된 목록에 없는 글(다른 경로로 진입 등):
       //  - 필터가 있는 게시판(대자·얼인·패션): 게시판 목록을 직접 받아 필터 기준 순서를 새로 만듦
       //  - 필터 없는 게시판: 사이트 기본 동작 유지
-      if (!filterRule || !cur) { hideBlockedNativeNav(); return; }
+      if ((!filterRule && !viaJump) || !cur) { hideBlockedNativeNav(); return; }
       renderNav(true, null); renderNav(false, null); // 만드는 동안 필터 안 된 사이트 링크 숨김
-      ctx = await buildBoardCtx(cur);
+      const [jt, jsk] = viaJump ? jump.key.split('|') : [table, null];
+      ctx = await buildBoardCtx(cur, jt, jsk || null, viaJump ? Number(jump.n) : null);
       if (!ctx) { renderNav(true, null, true); renderNav(false, null, true); return; } // 못 찾으면 원래대로
       saveNavCtx(ctx);
+      if (jt !== table) saveNavCtx(ctx, jt); // ▲▼로 원래 게시판 글로 넘어가도 이어지게
     }
     // 저장해 둔 목록은 차단 전에 만들어졌을 수 있음 → 지금 차단 목록으로 다시 거름(현재 글은 유지)
     {
