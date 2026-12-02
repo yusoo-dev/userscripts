@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.6
+// @version      1.48.7
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.6';
+  const SCRIPT_VERSION = '1.48.7';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -2656,6 +2656,17 @@
     }
   }
 
+  // 글 화면 제목(상단 ▲ 맨밑 ▼ 옆 글자). 못 찾으면 문서 제목
+  function readPageTitle() {
+    const btn = [...document.querySelectorAll('a, span, button, div')]
+      .find((e) => e.children.length === 0 && e.textContent.trim() === '맨밑' && !e.closest('uw-navi'));
+    for (let box = btn?.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
+      const txt = box.textContent.replace(/맨밑|맨위|[▲▼△▽\s]/g, ' ').trim();
+      if (txt.length > 1) return txt;
+    }
+    return document.title || '';
+  }
+
   async function applyFilteredNav() {
     if (!isRead || !table) return;
     if (document.documentElement.dataset.uwNav) return;
@@ -2670,9 +2681,14 @@
     // 옮겨간 글은 번호가 바뀔 수 있음 → 번호 대신 '버튼 누른 직후 처음 연 글'로 판단(한 번만 사용)
     const viaJump = !!jump && (String(jump.n) === cur || jump.cur === cur || (!jump.used && Date.now() - jump.at < 30 * 1000));
     if (viaJump && !jump.used) { try { sessionStorage.setItem('uw-jump', JSON.stringify({ ...jump, used: true, cur })); } catch {} }
-    // 버튼으로 연 글이 다른 게시판(웃긴자료)으로 옮겨가 있으면 → 그 목록으로(옮겨간 글은 이어 읽기 대상 아님)
-    if (viaJump && !jump.used && jump.key.split('|')[0] !== table) {
+    // 버튼으로 연 글이 옮겨갔으면 → 그 목록으로(옮겨간 글은 이어 읽기 대상 아님)
+    //  ① 다른 게시판(웃긴자료)으로 열림  ② 같은 번호에 엉뚱한 글이 열림(제목에 ㅇㅎ·ㅎㅂ 없음 — 사이트가 옛 글을 보여줌)
+    const jumpKw = viaJump ? kwFromSk(jump.key.split('|')[1] || '') : '';
+    if (viaJump && !jump.used && (jump.key.split('|')[0] !== table || (jumpKw && !readPageTitle().includes(jumpKw)))) {
       const [jt, jsk] = jump.key.split('|');
+      // 다음에 누를 땐 바로 목록으로 가도록 모음에서 그 글을 뺌
+      const kn = (store2.get(`uw-known:${jump.key}`) || []).map(Number).filter((n) => n !== Number(jump.n));
+      store2.set(`uw-known:${jump.key}`, kn);
       location.replace(jsk ? buildSearchUrl(jsk) : `/board/list.html?table=${jt}`);
       return;
     }
