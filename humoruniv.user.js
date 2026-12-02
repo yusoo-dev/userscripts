@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.5
+// @version      1.48.6
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.5';
+  const SCRIPT_VERSION = '1.48.6';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1056,6 +1056,11 @@
     const seen = Number(store2.get(`uw-seen:${key}`)) || 0;
     if (!seen) { location.href = listUrl; return; }
     if (isRead && table === t && Number(params.get('number')) === seen) return; // 이미 그 글
+    // 그 글이 목록에서 사라졌으면(웃긴자료로 옮겨감·삭제 → 모음에서 빠짐) 글 대신 목록으로
+    if (sk) {
+      const known = (store2.get(`uw-known:${key}`) || []).map(Number);
+      if (known.length && !known.includes(seen) && seen >= Math.min(...known)) { location.href = listUrl; return; }
+    }
     // 저장된 이어 읽기 목록에 그 글이 없으면 버림 → 그 글 화면에서 알맞은 목록을 새로 만듦
     try {
       const ctx = JSON.parse(sessionStorage.getItem(NAV_KEY(t)) || 'null');
@@ -2665,6 +2670,12 @@
     // 옮겨간 글은 번호가 바뀔 수 있음 → 번호 대신 '버튼 누른 직후 처음 연 글'로 판단(한 번만 사용)
     const viaJump = !!jump && (String(jump.n) === cur || jump.cur === cur || (!jump.used && Date.now() - jump.at < 30 * 1000));
     if (viaJump && !jump.used) { try { sessionStorage.setItem('uw-jump', JSON.stringify({ ...jump, used: true, cur })); } catch {} }
+    // 버튼으로 연 글이 다른 게시판(웃긴자료)으로 옮겨가 있으면 → 그 목록으로(옮겨간 글은 이어 읽기 대상 아님)
+    if (viaJump && !jump.used && jump.key.split('|')[0] !== table) {
+      const [jt, jsk] = jump.key.split('|');
+      location.replace(jsk ? buildSearchUrl(jsk) : `/board/list.html?table=${jt}`);
+      return;
+    }
     if (viaJump && ctx && ctx.progressKey !== jump.key) ctx = null; // 다른 목록 기준이면 새로 만듦
     if (!ctx?.items || ctx.items.findIndex((it) => it.n === cur) < 0) {
       // 저장된 목록에 없는 글(다른 경로로 진입 등):
