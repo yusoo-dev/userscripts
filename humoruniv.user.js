@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.7
+// @version      1.48.8
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.7';
+  const SCRIPT_VERSION = '1.48.8';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1322,6 +1322,14 @@
     const ctx = (() => { try { return JSON.parse(sessionStorage.getItem(NAV_KEY(SEARCH_TABLE)) || 'null'); } catch { return null; } })();
     lines.push(`ctx(${SEARCH_TABLE}): key=${ctx?.progressKey || '-'} kw=${ctx?.kw || '-'} items=${ctx?.items?.length || 0} [${(ctx?.items || []).slice(0, 12).map((i) => i.n).join(' ')}]`);
     lines.push(`검색차단까지 ${Math.max(0, ((Number(store2.get('uw-search-block-until')) || 0) - Date.now()) / 60000 | 0)}분 · 마지막검색 ${((Date.now() - (Number(store2.get('uw-search-last')) || 0)) / 1000) | 0}초 전`);
+    // 화면 테마 진단: 테마 관련 쿠키(이름에 skin/theme/dark/mode/data 포함만)와 스타일시트 로드 상태
+    lines.push(`쿠키(테마): ${document.cookie.split(';').map((c) => c.trim()).filter((c) => /skin|theme|dark|mode|data|save/i.test(c.split('=')[0])).join(' · ') || '없음'}`);
+    for (const l of document.querySelectorAll('link[rel~="stylesheet"]')) {
+      let st = 'OK';
+      if (!l.sheet) st = '로드 실패/대기';
+      lines.push(`CSS ${st}: ${(l.getAttribute('href') || '').slice(0, 90)}`);
+    }
+    lines.push(`html.class="${document.documentElement.className}" body.class="${document.body?.className || ''}"`);
     return lines.concat('— 로그 —', dlogs.slice(-25)).join('\n');
   }
   let debugBox = null;
