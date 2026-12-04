@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.9
+// @version      1.48.10
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.9';
+  const SCRIPT_VERSION = '1.48.10';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1321,6 +1321,7 @@
     }
     const ctx = (() => { try { return JSON.parse(sessionStorage.getItem(NAV_KEY(SEARCH_TABLE)) || 'null'); } catch { return null; } })();
     lines.push(`ctx(${SEARCH_TABLE}): key=${ctx?.progressKey || '-'} kw=${ctx?.kw || '-'} items=${ctx?.items?.length || 0} [${(ctx?.items || []).slice(0, 12).map((i) => i.n).join(' ')}]`);
+    try { lines.push(`마지막 버튼이동: ${sessionStorage.getItem('uw-jump-log') || '-'}`); } catch {}
     lines.push(`검색차단까지 ${Math.max(0, ((Number(store2.get('uw-search-block-until')) || 0) - Date.now()) / 60000 | 0)}분 · 마지막검색 ${((Date.now() - (Number(store2.get('uw-search-last')) || 0)) / 1000) | 0}초 전`);
     // 화면 테마 진단: 테마 관련 쿠키(이름에 skin/theme/dark/mode/data 포함만)와 스타일시트 로드 상태
     lines.push(`쿠키(테마): ${document.cookie.split(';').map((c) => c.trim()).filter((c) => /skin|theme|dark|mode|data|save/i.test(c.split('=')[0])).join(' · ') || '없음'}`);
@@ -2672,7 +2673,7 @@
       const txt = box.textContent.replace(/맨밑|맨위|[▲▼△▽\s]/g, ' ').trim();
       if (txt.length > 1) return txt;
     }
-    return document.title || '';
+    return ''; // 못 찾음(확실하지 않으면 판단에 쓰지 않음)
   }
 
   async function applyFilteredNav() {
@@ -2692,7 +2693,19 @@
     // 버튼으로 연 글이 옮겨갔으면 → 그 목록으로(옮겨간 글은 이어 읽기 대상 아님)
     //  ① 다른 게시판(웃긴자료)으로 열림  ② 같은 번호에 엉뚱한 글이 열림(제목에 ㅇㅎ·ㅎㅂ 없음 — 사이트가 옛 글을 보여줌)
     const jumpKw = viaJump ? kwFromSk(jump.key.split('|')[1] || '') : '';
-    if (viaJump && !jump.used && (jump.key.split('|')[0] !== table || (jumpKw && !readPageTitle().includes(jumpKw)))) {
+    // 제목 확인은 여러 곳(상단 제목·문서 제목·og:title·이전에 받은 목록의 제목)을 보고, 어디에도 없을 때만 엉뚱한 글로 판단
+    // 상단 제목을 확실히 찾았는데 ㅇㅎ·ㅎㅂ가 없을 때만 엉뚱한 글(못 찾으면 통과 → 잘못 목록으로 보내지 않음)
+    const titleOk = () => {
+      const t = readPageTitle();
+      if (!t) return true;
+      return [t, document.title, document.querySelector('meta[property="og:title"]')?.content || ''].some((x) => String(x).includes(jumpKw));
+    };
+    const movedTable = viaJump && jump.key.split('|')[0] !== table;
+    const wrongPost = viaJump && !jump.used && !!jumpKw && !titleOk();
+    if (viaJump && !jump.used) {
+      try { sessionStorage.setItem('uw-jump-log', `${new Date().toTimeString().slice(0, 8)} ${jump.key} n=${jump.n} → ${table}#${cur} 제목="${readPageTitle().slice(0, 40)}" 문서="${document.title.slice(0, 30)}" ${movedTable ? '게시판바뀜→목록' : wrongPost ? '제목불일치→목록' : '통과'}`); } catch {}
+    }
+    if (viaJump && !jump.used && (movedTable || wrongPost)) {
       const [jt, jsk] = jump.key.split('|');
       // 다음에 누를 땐 바로 목록으로 가도록 모음에서 그 글을 뺌
       const kn = (store2.get(`uw-known:${jump.key}`) || []).map(Number).filter((n) => n !== Number(jump.n));
