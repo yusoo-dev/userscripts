@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.10
+// @version      1.48.11
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.10';
+  const SCRIPT_VERSION = '1.48.11';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -2597,10 +2597,26 @@
   // 목록 맨 위(1페이지) 글에서 ▲ 다음글: 목록을 연 뒤 새로 올라온 글을 1페이지에서 다시 받아 앞에 붙임
   async function refreshTop(ctx) {
     let got;
-    try { got = await fetchListPage(ctx, 1); } catch { return false; }
+    try { got = await fetchListPage(ctx, 1); } catch { got = null; }
+    const firstKnown = ctx.items[0]?.n;
+    // 검색 목록인데 일반 목록 1쪽에서 새 글을 못 찾았고, 모아 둔 번호엔 더 최신 글이 있으면
+    // (새 ㅇㅎ·ㅎㅂ 글이 일반 목록 2쪽 이후로 밀림) → 실제 검색 1쪽으로 확인(이 경우에만, 1회)
+    const sk = (String(ctx.listUrl).match(/[?&]sk=([^&#]*)/) || [])[1] || '';
+    const pkey = ctx.progressKey || keyFromUrl(ctx.listUrl);
+    const knownNewer = sk && (store2.get(`uw-known:${pkey}`) || []).some((n) => Number(n) > Number(firstKnown || 0));
+    const hasNewer = (list) => (list || []).some((it) => Number(it.n) > Number(firstKnown || 0));
+    if (knownNewer && !hasNewer(got)) {
+      try {
+        const url = new URL(utf8SearchUrl(ctx.listUrl), location.href).href.replace(/([?&])pg=\d+&?/, '$1');
+        const doc = await fetchDoc(url, true);
+        if (doc.querySelector('.post_item')) {
+          got = rowsToItems(doc, url, ctx.hideAi ?? hideAiFor(ctx.listUrl), '');
+          dlog(`refreshTop: 검색 1쪽으로 보충 ${got.length}개`);
+        }
+      } catch (e) { dlog(`refreshTop 검색 실패 ${e && e.message}`); }
+    }
     if (!got?.length) return false;
     const known = new Set(ctx.items.map((it) => it.n));
-    const firstKnown = ctx.items[0]?.n;
     const idx = got.findIndex((it) => it.n === firstKnown);
     // 기존 첫 글보다 위에 있는 글 = 새 글. 기존 첫 글이 안 보이면(새 글이 한 페이지 넘게 쌓임) 1페이지의 모르는 글 전부
     const newer = (idx >= 0 ? got.slice(0, idx) : got)
@@ -2670,7 +2686,10 @@
     const btn = [...document.querySelectorAll('a, span, button, div')]
       .find((e) => e.children.length === 0 && e.textContent.trim() === '맨밑' && !e.closest('uw-navi'));
     for (let box = btn?.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
-      const txt = box.textContent.replace(/맨밑|맨위|[▲▼△▽\s]/g, ' ').trim();
+      // 스크립트·스타일 글자는 제외(예: check_read_mark(...))
+      const clone = box.cloneNode(true);
+      clone.querySelectorAll('script, style, noscript').forEach((x) => x.remove());
+      const txt = clone.textContent.replace(/맨밑|맨위|[▲▼△▽\s]/g, ' ').trim();
       if (txt.length > 1) return txt;
     }
     return ''; // 못 찾음(확실하지 않으면 판단에 쓰지 않음)
