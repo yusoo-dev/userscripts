@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.11
+// @version      1.48.12
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.11';
+  const SCRIPT_VERSION = '1.48.12';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1321,6 +1321,12 @@
     }
     const ctx = (() => { try { return JSON.parse(sessionStorage.getItem(NAV_KEY(SEARCH_TABLE)) || 'null'); } catch { return null; } })();
     lines.push(`ctx(${SEARCH_TABLE}): key=${ctx?.progressKey || '-'} kw=${ctx?.kw || '-'} items=${ctx?.items?.length || 0} [${(ctx?.items || []).slice(0, 12).map((i) => i.n).join(' ')}]`);
+    [...allVideos()].forEach((v, i) => {
+      const r = v.getBoundingClientRect();
+      const top = r.width ? document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, innerHeight - 1)) : null;
+      const cover = !top ? '화면밖' : top === v ? '영상' : `${top.tagName}${top.className ? '.' + String(top.className).slice(0, 25) : ''}`;
+      lines.push(`영상${i}: paused=${v.paused} ready=${v.readyState} net=${v.networkState} err=${v.error?.code || '-'} 연결=${hookedVideos.has(v) ? 'Y' : 'N'} 가운데=${cover} 부모=${v.parentElement?.tagName}.${String(v.parentElement?.className || '').slice(0, 20)} src=${(v.currentSrc || v.src || v.querySelector('source')?.src || '').slice(-40)}`);
+    });
     try { lines.push(`마지막 버튼이동: ${sessionStorage.getItem('uw-jump-log') || '-'}`); } catch {}
     lines.push(`검색차단까지 ${Math.max(0, ((Number(store2.get('uw-search-block-until')) || 0) - Date.now()) / 60000 | 0)}분 · 마지막검색 ${((Date.now() - (Number(store2.get('uw-search-last')) || 0)) / 1000) | 0}초 전`);
     // 화면 테마 진단: 테마 관련 쿠키(이름에 skin/theme/dark/mode/data 포함만)와 스타일시트 로드 상태
@@ -1656,9 +1662,23 @@
     if (cancelled) return;
   }
 
+  // 탭한 영상 찾기: 대상이 영상이 아니어도(사이트의 투명 덮개 등) 손가락 위치가 영상 안이면 그 영상.
+  //   링크·버튼·입력칸·스크립트 UI(uw-*)를 누른 경우는 제외.
+  function videoAtEvent(e) {
+    if (e.target instanceof HTMLVideoElement) return e.target;
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t || t.closest('a, button, input, select, textarea, label, [onclick]') || /^UW-/.test(t.tagName) || t.closest('uw-mini, uw-navi')) return null;
+    for (const v of allVideos()) {
+      const r = v.getBoundingClientRect();
+      if (r.width && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) return v;
+    }
+    return null;
+  }
+
   function onPressDown(e) {
-    const v = e.target;
+    const v = videoAtEvent(e);
     if (press) { endPress(press, { cancelled: true }); press = null; }
+    if (DEBUG_ON && v) dlog(`탭↓ 대상=${e.target.tagName}${e.target.className ? '.' + String(e.target.className).slice(0, 30) : ''} 영상${[...allVideos()].indexOf(v)} paused=${v.paused} ready=${v.readyState} net=${v.networkState} err=${v.error?.code || '-'}`);
     if (!(v instanceof HTMLVideoElement) || !e.isPrimary) return;
     if (document.fullscreenElement === v) return;
     if (seekVideoFrom(e)) return; // 영상 하단 탐색 영역은 재생바 조작으로 처리
@@ -1689,7 +1709,7 @@
     }
 
     // 짧은 탭만 토글
-    if (e.target !== p.video) return;
+    if (videoAtEvent(e) !== p.video) return;
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_MAX_MOVE) return;
     if (Date.now() - p.at > TAP_MAX_DURATION) return;
     if (scrolledSince(p.at)) return;
