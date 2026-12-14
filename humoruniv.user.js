@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.12
+// @version      1.48.13
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.12';
+  const SCRIPT_VERSION = '1.48.13';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1762,14 +1762,24 @@
     endPress(p, { cancelled: false });
   }
 
+  // 탭·탐색 입력은 window 캡처에서 받음: 사이트가 document보다 먼저(window) 이벤트를 막는 영상(일부 댓글 영상)에서도 동작.
+  //   스크립트가 document-start에 먼저 등록하므로 사이트 처리기보다 앞섬.
   function initTapToggle() {
+    // 진단: 터치가 페이지에 도착하는지(포인터 이벤트와 별개로) 기록
+    if (DEBUG_ON) {
+      window.addEventListener('touchstart', (e) => {
+        const t = e.touches[0];
+        const hit = t && [...allVideos()].findIndex((v) => { const r = v.getBoundingClientRect(); return t.clientX >= r.left && t.clientX <= r.right && t.clientY >= r.top && t.clientY <= r.bottom; });
+        if (hit >= 0) dlog(`터치시작 영상${hit} 대상=${e.target.tagName}`);
+      }, { capture: true, passive: true });
+    }
     window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { capture: true, passive: true });
-    document.addEventListener('pointerdown', onPressDown, { capture: true, passive: true });
-    document.addEventListener('pointermove', onPressMove, { capture: true, passive: true });
-    document.addEventListener('pointerup', onPressUp, { capture: true, passive: true });
-    document.addEventListener('pointercancel', onPressCancel, { capture: true, passive: true });
-    document.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
-    document.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onPressDown, { capture: true, passive: true });
+    window.addEventListener('pointermove', onPressMove, { capture: true, passive: true });
+    window.addEventListener('pointerup', onPressUp, { capture: true, passive: true });
+    window.addEventListener('pointercancel', onPressCancel, { capture: true, passive: true });
+    window.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
     // 길게 누를 때 뜨는 기본 메뉴(동영상 저장 등) 차단
     document.addEventListener('contextmenu', (e) => {
       if (e.target instanceof HTMLVideoElement) e.preventDefault();
@@ -2071,10 +2081,10 @@
   }
 
   function initSeekGesture() {
-    document.addEventListener('pointerdown', onSeekDown, { capture: true, passive: true });
-    document.addEventListener('pointermove', onSeekMove, { capture: true, passive: true });
-    document.addEventListener('pointerup', onSeekUp, { capture: true, passive: true });
-    document.addEventListener('pointercancel', (e) => { if (sg && e.pointerId === sg.id) sg = null; }, { capture: true, passive: true });
+    window.addEventListener('pointerdown', onSeekDown, { capture: true, passive: true });
+    window.addEventListener('pointermove', onSeekMove, { capture: true, passive: true });
+    window.addEventListener('pointerup', onSeekUp, { capture: true, passive: true });
+    window.addEventListener('pointercancel', (e) => { if (sg && e.pointerId === sg.id) sg = null; }, { capture: true, passive: true });
     // 영역에서 시작한 터치는 브라우저 스크롤 차단(영상 하단 영역은 touch-action으로 못 막으므로)
     // touchmove 차단 리스너는 문서 전체가 아닌 각 영상에만 등록(hookVideos) → 나머지 영역 스크롤은 메인 스레드 대기 없이 부드럽게
   }
