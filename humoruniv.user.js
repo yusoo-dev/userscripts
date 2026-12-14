@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.14
+// @version      1.48.16
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.14';
+  const SCRIPT_VERSION = '1.48.16';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -317,6 +317,11 @@
       blockBtn.addEventListener('click', (e) => { e.preventDefault(); blockAuthorAndNext(blockBtn); });
       bar.appendChild(blockBtn);
     }
+
+    // 로그: 진단 창 열기/닫기(주소에 #log 붙이는 것과 같음)
+    const logBtn = navBtn('로그', '#', false);
+    logBtn.addEventListener('click', (e) => { e.preventDefault(); toggleDebug(); });
+    bar.appendChild(logBtn);
 
     root.appendChild(bar);
     applyNewMarks(); // 저장된 새 글 여부를 바로 표시(깜빡임 없이), 최신 확인은 페이지 로드 후
@@ -1306,7 +1311,28 @@
   var DEBUG_ON = /^#(log|uwdebug)$/.test(location.hash) || sessionStorage.getItem('uw-debug') === '1';
   if (/^#(log|uwdebug)$/.test(location.hash)) { try { sessionStorage.setItem('uw-debug', '1'); } catch {} }
   var dlogs = [];
-  function dlog(m) { if (!DEBUG_ON || !dlogs) return; dlogs.push(`${new Date().toTimeString().slice(0, 8)} ${m}`); renderDebug(); }
+  // 기록은 항상 모아 둠(최근 100줄) → [로그] 버튼으로 열면 그 전 기록도 보임
+  function dlog(m) {
+    if (!dlogs) return;
+    dlogs.push(`${new Date().toTimeString().slice(0, 8)} ${m}`);
+    if (dlogs.length > 100) dlogs.splice(0, dlogs.length - 100);
+    if (DEBUG_ON) renderDebug();
+  }
+  let debugTimer = 0;
+  function toggleDebug() {
+    if (DEBUG_ON) {
+      DEBUG_ON = false;
+      try { sessionStorage.removeItem('uw-debug'); } catch {}
+      debugBox?.remove(); debugBox = null;
+      clearInterval(debugTimer);
+      return;
+    }
+    DEBUG_ON = true;
+    try { sessionStorage.setItem('uw-debug', '1'); } catch {}
+    renderDebug();
+    clearInterval(debugTimer);
+    debugTimer = setInterval(renderDebug, 3000);
+  }
   function debugText() {
     const lines = [`v${SCRIPT_VERSION} · ${location.pathname}${location.search}`];
     const read = readSetFor(SEARCH_TABLE);
@@ -1368,7 +1394,7 @@
       const mk = (txt, fn) => { const b = el('uw-dbtn', { display: 'inline-block', padding: '4px 10px', background: '#333', color: '#fff', 'border-radius': '6px' }); b.textContent = txt; b.addEventListener('click', fn); bar.appendChild(b); };
       mk('복사', () => { navigator.clipboard?.writeText(debugText()).then(() => dlog('복사됨'), () => dlog('복사 실패')); });
       mk('다시 확인', () => { for (const { sk } of QUICK_SEARCH_KEYWORDS) localStorage.removeItem(`uw-new:${listKey(SEARCH_TABLE, sk)}`); refreshNewMarks(); });
-      mk('끄기', () => { try { sessionStorage.removeItem('uw-debug'); } catch {} debugBox.remove(); });
+      mk('끄기', () => { if (DEBUG_ON) toggleDebug(); });
       debugBox.appendChild(bar);
       debugBox.appendChild(el('uw-debugtxt', { display: 'block' }));
       document.body.appendChild(debugBox);
@@ -1377,7 +1403,7 @@
   }
 
   function initNewMarks() {
-    if (DEBUG_ON) { if (document.body) renderDebug(); else document.addEventListener('DOMContentLoaded', renderDebug, { once: true }); setInterval(renderDebug, 3000); }
+    if (DEBUG_ON) { if (document.body) renderDebug(); else document.addEventListener('DOMContentLoaded', renderDebug, { once: true }); debugTimer = setInterval(renderDebug, 3000); }
     noteUserSearch();
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncFromSearchPage, { once: true });
     else syncFromSearchPage();
@@ -1696,7 +1722,7 @@
   function onPressDown(e) {
     const v = videoAtEvent(e);
     if (press) { endPress(press, { cancelled: true }); press = null; }
-    if (DEBUG_ON && v) dlog(`탭↓ 대상=${e.target.tagName}${e.target.className ? '.' + String(e.target.className).slice(0, 30) : ''} 영상${[...allVideos()].indexOf(v)} paused=${v.paused} ready=${v.readyState} net=${v.networkState} err=${v.error?.code || '-'}`);
+    if (v) dlog(`탭↓ 대상=${e.target.tagName}${e.target.className ? '.' + String(e.target.className).slice(0, 30) : ''} 영상${[...allVideos()].indexOf(v)} paused=${v.paused} ready=${v.readyState} net=${v.networkState} err=${v.error?.code || '-'}`);
     if (!(v instanceof HTMLVideoElement) || !e.isPrimary) return;
     if (document.fullscreenElement === v) return;
     if (seekVideoFrom(e)) return; // 영상 하단 탐색 영역은 재생바 조작으로 처리
@@ -3081,7 +3107,38 @@
     obs.observe(document.body, OBS_CONFIG);
   }
 
+  /* ── 자동 추천: 글을 열면 2초 뒤 사이트의 추천(recomm_ok) 실행 ──
+   *  - 로그인 상태('로그아웃' 글자)이고 추천 함수가 있을 때만
+   *  - 이미 자동 추천한 글은 다시 안 누름(이 기기 기록)
+   *  - 사이트가 띄우는 확인창(confirm)은 '예', 알림창(alert: 추천되었습니다/이미 추천 등)은 숨김 → #log에 기록
+   */
+  const AUTO_RECOMMEND = true;
+  const AUTO_RECOMMEND_DELAY_MS = 2000;
+  function initAutoRecommend() {
+    if (!AUTO_RECOMMEND || !isRead || !table) return;
+    const num = params.get('number');
+    if (!num) return;
+    const key = `uw-voted:${table}`;
+    const voted = new Set(store2.get(key) || []);
+    if (voted.has(num)) { dlog(`자동추천: 이미 처리한 글`); return; }
+    const run = () => {
+      if (typeof window.recomm_ok !== 'function') { dlog('자동추천: 추천 함수 없음'); return; }
+      if (!/로그아웃/.test(document.body?.textContent || '')) { dlog('자동추천: 로그인 안 됨'); return; }
+      const origAlert = window.alert, origConfirm = window.confirm;
+      window.alert = (m) => dlog(`자동추천 알림: ${m}`);
+      window.confirm = (m) => { dlog(`자동추천 확인: ${m} → 예`); return true; };
+      try { window.recomm_ok(); dlog('자동추천: 실행'); }
+      catch (e) { dlog(`자동추천 오류: ${e && e.message}`); }
+      setTimeout(() => { window.alert = origAlert; window.confirm = origConfirm; }, 4000); // 응답 후 뜨는 알림까지 숨김
+      voted.add(num);
+      store2.set(key, [...voted].slice(-3000));
+    };
+    const go = () => setTimeout(run, AUTO_RECOMMEND_DELAY_MS);
+    if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
+  }
+
   injectStyles();
+  initAutoRecommend();
   initSinglePlayback(); // 자동재생보다 먼저 등록해야 초기 중복 재생을 잡음
   initSeekGesture();
   initTapToggle();
