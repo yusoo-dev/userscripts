@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.19
+// @version      1.48.20
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -18,6 +18,8 @@
   // 중복 실행 방지(로더와 일반 설치본이 함께 있을 때 등)
   if (window.__uwHumorunivLoaded) return;
   window.__uwHumorunivLoaded = true;
+  // 진단: 스크립트가 언제 시작됐는지(사이트 스크립트보다 늦으면 사이트가 터치를 먼저 가로챌 수 있음)
+  const UW_START = `${document.readyState} @${Math.round(performance.now())}ms`;
 
   // 예전 EUC-KR 검색 주소(sk=%A4%B7%A4%BE 등: 북마크·방문 기록)로 들어오면 결과가 없음 → UTF-8 주소로 바로 교체
   {
@@ -77,7 +79,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.19';
+  const SCRIPT_VERSION = '1.48.20';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1349,7 +1351,7 @@
     debugTimer = setInterval(renderDebug, 3000);
   }
   function debugText() {
-    const lines = [`v${SCRIPT_VERSION} · ${location.pathname}${location.search}`];
+    const lines = [`v${SCRIPT_VERSION} · ${location.pathname}${location.search}`, `스크립트 시작: ${UW_START}`];
     const read = readSetFor(SEARCH_TABLE);
     lines.push(`읽은글(${SEARCH_TABLE}) ${read.size}개 · 현재글 ${params.get('number') || '-'} 읽음=${read.has(String(params.get('number')))}`);
     for (const { label, sk } of QUICK_SEARCH_KEYWORDS) {
@@ -1472,6 +1474,9 @@
     for (const v of allVideos()) {
       if (hookedVideos.has(v)) continue;
       hookedVideos.add(v);
+      // 진단: 영상 자체에 이벤트가 도착하는지(target 단계)
+      v.addEventListener('pointerdown', () => dlog(`포인터(영상 자체) 영상${[...allVideos()].indexOf(v)}`), { passive: true });
+      v.addEventListener('touchstart', () => dlog(`터치(영상 자체) 영상${[...allVideos()].indexOf(v)}`), { passive: true });
       // 스크립트가 펼친 영상은 "사용자 재생"으로 취급하지 않음(화면 밖에서 재생 방지)
       if (!isAutoExpanded(v)) markIfInsertedByUser(v);
       trimNativeControls(v);
@@ -1824,14 +1829,17 @@
   // 탭·탐색 입력은 window 캡처에서 받음: 사이트가 document보다 먼저(window) 이벤트를 막는 영상(일부 댓글 영상)에서도 동작.
   //   스크립트가 document-start에 먼저 등록하므로 사이트 처리기보다 앞섬.
   function initTapToggle() {
-    // 진단: 터치가 페이지에 도착하는지(포인터 이벤트와 별개로) 기록
-    if (DEBUG_ON) {
-      window.addEventListener('touchstart', (e) => {
-        const t = e.touches[0];
-        const hit = t && [...allVideos()].findIndex((v) => { const r = v.getBoundingClientRect(); return t.clientX >= r.left && t.clientX <= r.right && t.clientY >= r.top && t.clientY <= r.bottom; });
-        if (hit >= 0) dlog(`터치시작 영상${hit} 대상=${e.target.tagName}`);
-      }, { capture: true, passive: true });
-    }
+    // 진단(항상 기록): 터치·포인터가 페이지(window)에 도착하는지
+    const hitIdx = (x, y) => [...allVideos()].findIndex((v) => { const r = v.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+    window.addEventListener('touchstart', (e) => {
+      const t = e.touches[0];
+      const hit = t ? hitIdx(t.clientX, t.clientY) : -1;
+      if (hit >= 0) dlog(`터치시작(window) 영상${hit} 대상=${e.target.tagName}`);
+    }, { capture: true, passive: true });
+    window.addEventListener('pointerdown', (e) => {
+      const hit = hitIdx(e.clientX, e.clientY);
+      if (hit >= 0) dlog(`포인터(window) 영상${hit} 대상=${e.target.tagName} 종류=${e.pointerType}`);
+    }, { capture: true, passive: true });
     window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { capture: true, passive: true });
     window.addEventListener('pointerdown', onPressDown, { capture: true, passive: true });
     window.addEventListener('pointermove', onPressMove, { capture: true, passive: true });
