@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.17
+// @version      1.48.18
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -77,7 +77,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.17';
+  const SCRIPT_VERSION = '1.48.18';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -323,6 +323,8 @@
     logBtn.dataset.uwLog = '1';
     logBtn.addEventListener('click', (e) => { e.preventDefault(); toggleDebug(); });
     bar.appendChild(logBtn);
+    // 오른쪽 끝 버전 표시에 마지막 버튼이 가리지 않게 여백(끝까지 밀면 보임)
+    if (SHOW_VERSION) bar.appendChild(el('uw-sp', { display: 'block', flex: '0 0 52px', height: '1px' }));
 
     root.appendChild(bar);
     applyNewMarks(); // 저장된 새 글 여부를 바로 표시(깜빡임 없이), 최신 확인은 페이지 로드 후
@@ -3140,6 +3142,9 @@
       try { window.recomm_ok(); dlog('자동추천: 실행'); }
       catch (e) { dlog(`자동추천 오류: ${e && e.message}`); }
       setTimeout(() => { window.alert = origAlert; window.confirm = origConfirm; }, 4000); // 응답 후 뜨는 알림까지 숨김
+      // 사이트가 띄우는 '추천되었습니다.' 말풍선(ok_ment1~4)도 곧바로 숨김
+      const hideMent = () => document.querySelectorAll('[id^="ok_ment"]').forEach((m) => css(m, { display: 'none' }));
+      for (const t of [300, 1000, 2500]) setTimeout(hideMent, t);
       voted.add(num);
       store2.set(key, [...voted].slice(-3000));
     };
