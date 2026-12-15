@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.20
+// @version      1.48.21
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -79,7 +79,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.20';
+  const SCRIPT_VERSION = '1.48.21';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1834,7 +1834,9 @@
     window.addEventListener('touchstart', (e) => {
       const t = e.touches[0];
       const hit = t ? hitIdx(t.clientX, t.clientY) : -1;
-      if (hit >= 0) dlog(`터치시작(window) 영상${hit} 대상=${e.target.tagName}`);
+      // 영상 밖이어도 기록(터치가 페이지에 오긴 하는지 확인용). 좌표와 영상 위치를 함께 남김
+      const v0 = allVideos()[0]?.getBoundingClientRect();
+      dlog(`터치시작 ${t ? `${t.clientX | 0},${t.clientY | 0}` : '-'} 대상=${e.target.tagName}${typeof e.target.className === 'string' && e.target.className ? '.' + e.target.className.slice(0, 20) : ''} ${hit >= 0 ? `영상${hit}` : '영상밖'}${v0 ? ` (영상0: ${v0.left | 0},${v0.top | 0}~${v0.right | 0},${v0.bottom | 0})` : ''}`);
     }, { capture: true, passive: true });
     window.addEventListener('pointerdown', (e) => {
       const hit = hitIdx(e.clientX, e.clientY);
