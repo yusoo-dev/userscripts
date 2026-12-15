@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.22
+// @version      1.48.23
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -20,6 +20,9 @@
   window.__uwHumorunivLoaded = true;
   // 진단: 스크립트가 언제 시작됐는지(사이트 스크립트보다 늦으면 사이트가 터치를 먼저 가로챌 수 있음)
   const UW_START = `${document.readyState} @${Math.round(performance.now())}ms`;
+  // 진단: 시작 시점에 addEventListener가 원래 브라우저 것인지(사이트가 바꿔치기하면 터치 등록이 무시될 수 있음)
+  const isNative = (f) => typeof f === 'function' && /\[native code\]/.test(Function.prototype.toString.call(f));
+  const UW_AEL_NATIVE_AT_START = isNative(EventTarget.prototype.addEventListener) && isNative(window.addEventListener);
 
   // 예전 EUC-KR 검색 주소(sk=%A4%B7%A4%BE 등: 북마크·방문 기록)로 들어오면 결과가 없음 → UTF-8 주소로 바로 교체
   {
@@ -79,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.22';
+  const SCRIPT_VERSION = '1.48.23';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1352,6 +1355,17 @@
   }
   function debugText() {
     const lines = [`v${SCRIPT_VERSION} · ${location.pathname}${location.search}`, `스크립트 시작: ${UW_START}`];
+    // 터치 환경 진단
+    {
+      const cs = (el) => (el ? getComputedStyle(el).touchAction : '-');
+      const v0 = allVideos()[0];
+      lines.push(`터치환경: ontouchstart=${'ontouchstart' in window} maxTouch=${navigator.maxTouchPoints} coarse=${window.matchMedia?.('(pointer:coarse)')?.matches} PointerEvent=${typeof window.PointerEvent}`);
+      lines.push(`addEventListener 원본: 시작=${UW_AEL_NATIVE_AT_START} 지금=${isNative(EventTarget.prototype.addEventListener) && isNative(window.addEventListener)} doc=${isNative(document.addEventListener)}`);
+      lines.push(`touch-action: html=${cs(document.documentElement)} body=${cs(document.body)} 영상=${cs(v0)} 부모=${cs(v0?.parentElement)}`);
+      lines.push(`이벤트 수신(속성 방식): touchstart=${uwEvCount.touchProp} pointerdown=${uwEvCount.pointerProp} / addEventListener 방식: touchstart=${uwEvCount.touchAel} pointerdown=${uwEvCount.pointerAel} click=${uwEvCount.click}`);
+      const z = [...document.querySelectorAll('body *')].filter((e) => { const st = getComputedStyle(e); return st.position === 'fixed' && e.offsetWidth >= innerWidth * 0.9 && e.offsetHeight >= innerHeight * 0.9 && !/^UW-/.test(e.tagName); }).slice(0, 3);
+      lines.push(`화면 덮개(fixed 전체): ${z.map((e) => `${e.tagName}#${e.id}.${String(e.className).slice(0, 20)} pe=${getComputedStyle(e).pointerEvents}`).join(' | ') || '없음'}`);
+    }
     const read = readSetFor(SEARCH_TABLE);
     lines.push(`읽은글(${SEARCH_TABLE}) ${read.size}개 · 현재글 ${params.get('number') || '-'} 읽음=${read.has(String(params.get('number')))}`);
     for (const { label, sk } of QUICK_SEARCH_KEYWORDS) {
@@ -1743,6 +1757,17 @@
   let lastTapToggleAt = 0;
 
   // 예비 탭: 포인터·터치 이벤트 없이 click만 오는 경우(로그로 확인된 현상) 영상 재생/정지
+  // 진단용 이벤트 수 세기: addEventListener와 별개로 on속성 방식도 등록(사이트가 addEventListener를 바꿔치기했는지 구분)
+  const uwEvCount = { touchProp: 0, pointerProp: 0, touchAel: 0, pointerAel: 0, click: 0 };
+  function initEventCounters() {
+    const prevT = window.ontouchstart, prevP = window.onpointerdown;
+    try { window.ontouchstart = function (e) { uwEvCount.touchProp++; return typeof prevT === 'function' ? prevT.call(this, e) : undefined; }; } catch {}
+    try { window.onpointerdown = function (e) { uwEvCount.pointerProp++; return typeof prevP === 'function' ? prevP.call(this, e) : undefined; }; } catch {}
+    window.addEventListener('touchstart', () => { uwEvCount.touchAel++; }, { capture: true, passive: true });
+    window.addEventListener('pointerdown', () => { uwEvCount.pointerAel++; }, { capture: true, passive: true });
+    window.addEventListener('click', () => { uwEvCount.click++; }, { capture: true, passive: true });
+  }
+
   function onVideoClickFallback(e) {
     const v = videoAtEvent(e);
     if (!v) return;
@@ -1860,6 +1885,7 @@
       if (hit >= 0) dlog(`포인터(window) 영상${hit} 대상=${e.target.tagName} 종류=${e.pointerType}`);
     }, { capture: true, passive: true });
     window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { capture: true, passive: true });
+    initEventCounters();
     window.addEventListener('click', onVideoClickFallback, { capture: true });
     window.addEventListener('pointerdown', () => { lastPointerDownAt = Date.now(); }, { capture: true, passive: true });
     window.addEventListener('pointerdown', onPressDown, { capture: true, passive: true });
