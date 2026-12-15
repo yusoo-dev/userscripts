@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.23
+// @version      1.48.24
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.23';
+  const SCRIPT_VERSION = '1.48.24';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1474,7 +1474,22 @@
   // 네이티브 컨트롤 제거 → 미니 컨트롤 바(5-5)로 대체.
   //   네이티브는 크기 조절·상시 표시가 안 되고 ⋮(PIP) 메뉴도 못 없애므로 직접 만든다.
   //   재생/정지는 영상 탭, 소리는 사이트의 '소리켜기/끄기' 버튼.
+  /* 기본 컨트롤 모드: 브라우저가 이 페이지에 터치·포인터 이벤트를 안 보내고 클릭만 보내는 경우(로그로 확인)
+   *  스크립트 컨트롤(탭·끌기·2배속)이 동작할 수 없으므로 브라우저 기본 컨트롤을 되살리고 미니바를 숨김.
+   *  (기본 컨트롤은 브라우저 내부에서 처리돼 이 상태에서도 끌기가 됨) */
+  let nativeControlsMode = false;
+  function enableNativeControlsMode() {
+    if (nativeControlsMode) return;
+    nativeControlsMode = true;
+    dlog('터치 이벤트 없음 → 기본 컨트롤로 전환');
+    for (const v of allVideos()) {
+      v.controls = true;
+      if (v.uwMini) css(v.uwMini, { display: 'none' });
+    }
+  }
+
   function trimNativeControls(v) {
+    if (nativeControlsMode) { v.controls = true; return; }
     v.controls = false;
     v.removeAttribute('controls');
     v.disablePictureInPicture = true;
@@ -1774,6 +1789,9 @@
     const viaPointer = Date.now() - lastPointerDownAt < 800;
     dlog(`클릭 영상${[...allVideos()].indexOf(v)} 포인터경유=${viaPointer ? 'Y' : 'N'}`);
     if (viaPointer || Date.now() - lastTapToggleAt < 800) return;
+    if (nativeControlsMode) return; // 기본 컨트롤이 처리
+    // 페이지가 열린 뒤 터치·포인터가 한 번도 안 왔는데 클릭은 옴 → 기본 컨트롤로 전환(이번 탭은 기본 컨트롤이 아직 없으니 직접 토글)
+    if (!uwEvCount.touchAel && !uwEvCount.pointerAel && !uwEvCount.touchProp && !uwEvCount.pointerProp) setTimeout(enableNativeControlsMode, 0);
     markInteract(v);
     if (v.paused) { v.play().catch(() => {}); userPausedVideos.delete(v); userPinnedVideos.add(v); }
     else { v.pause(); userPausedVideos.add(v); userPinnedVideos.delete(v); }
