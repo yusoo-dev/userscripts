@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.25
+// @version      1.48.26
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.25';
+  const SCRIPT_VERSION = '1.48.26';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -338,10 +338,6 @@
     }
 
     // 로그: 진단 창 열기/닫기(주소에 #log 붙이는 것과 같음)
-    const logBtn = navBtn(DEBUG_ON ? '로그 ON' : '로그 OFF', '#', DEBUG_ON);
-    logBtn.dataset.uwLog = '1';
-    logBtn.addEventListener('click', (e) => { e.preventDefault(); toggleDebug(); });
-    bar.appendChild(logBtn);
     // 오른쪽 끝 버전 표시에 마지막 버튼이 가리지 않게 여백(끝까지 밀면 보임)
     if (SHOW_VERSION) bar.appendChild(el('uw-sp', { display: 'block', flex: '0 0 52px', height: '1px' }));
 
@@ -353,9 +349,13 @@
       const ver = el('uw-ver', {
         display: 'flex', 'align-items': 'center', position: 'absolute', right: '0', top: '0', bottom: '0',
         padding: '0 6px 0 10px', color: '#777', 'font-size': '10px', 'white-space': 'nowrap',
-        background: 'linear-gradient(to right, rgba(34,34,34,0), #222 8px)', 'pointer-events': 'none',
+        background: 'linear-gradient(to right, rgba(34,34,34,0), #222 8px)', cursor: 'pointer',
+        '-webkit-tap-highlight-color': 'transparent',
       });
       ver.textContent = `v${SCRIPT_VERSION}`;
+      // 버전 글자를 누르면 로그(진단 창) 켜기/끄기 — 켜져 있으면 초록색
+      if (DEBUG_ON) css(ver, { color: '#7CFC9A' });
+      ver.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggleDebug(); });
       root.appendChild(ver);
       css(bar, { 'padding-right': '52px' }); // 마지막 버튼이 버전 글자에 가리지 않게
     }
@@ -1343,11 +1343,8 @@
   let debugTimer = 0;
   // [로그] 버튼 글자·강조를 켜짐/꺼짐에 맞춤
   function syncLogBtn() {
-    const b = document.querySelector('uw-navi a[data-uw-log]');
-    const sp = b?.querySelector('span');
-    if (!sp) return;
-    sp.textContent = DEBUG_ON ? '로그 ON' : '로그 OFF';
-    sp.classList.toggle('uw-qs-on', DEBUG_ON);
+    const v = document.querySelector('uw-ver');
+    if (v) css(v, { color: DEBUG_ON ? '#7CFC9A' : '#777' });
   }
   function toggleDebug() {
     setTimeout(syncLogBtn, 0);
