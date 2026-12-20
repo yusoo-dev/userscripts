@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.36
+// @version      1.48.37
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.36';
+  const SCRIPT_VERSION = '1.48.37';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3423,39 +3423,53 @@
     let startY = 0, armed = false, pulled = false, ratio = 0, icon = null, svg = null, reloading = false;
     const atBottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
     const hiddenY = PULL_ICON + PULL_REST + 8; // 화면 밖(아래)
+    // 반투명 유리 느낌 원 + 당긴 만큼 그려지는 진행 링 + 화살표. 전체 투명도도 당긴 정도에 따라 서서히.
+    const RING_LEN = 2 * Math.PI * 9; // r=9 원 둘레
+    let ring = null, arrow = null;
     const ensureIcon = () => {
       if (icon) return;
       icon = el('uw-pull', {
         display: 'flex', 'align-items': 'center', 'justify-content': 'center',
         position: 'fixed', left: '50%', bottom: `${PULL_REST}px`, width: `${PULL_ICON}px`, height: `${PULL_ICON}px`,
-        'margin-left': `${-PULL_ICON / 2}px`, 'border-radius': '50%', background: '#2b2b2b',
-        'box-shadow': '0 2px 8px rgba(0,0,0,.45)', 'z-index': '2147483646', 'pointer-events': 'none',
-        transform: `translateY(${hiddenY}px)`, 'will-change': 'transform',
+        'margin-left': `${-PULL_ICON / 2}px`, 'border-radius': '50%',
+        background: 'rgba(38,38,40,.72)', '-webkit-backdrop-filter': 'blur(10px) saturate(140%)', 'backdrop-filter': 'blur(10px) saturate(140%)',
+        border: '1px solid rgba(255,255,255,.08)',
+        'box-shadow': '0 6px 18px rgba(0,0,0,.35)', 'z-index': '2147483646', 'pointer-events': 'none',
+        transform: `translateY(${hiddenY}px)`, opacity: '0', 'will-change': 'transform, opacity',
       });
-      icon.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:block">'
-        + '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>';
+      icon.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke-linecap="round" stroke-linejoin="round" style="display:block">'
+        + '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".14" stroke-width="2"/>'
+        + `<circle class="uw-ring" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2" stroke-dasharray="${RING_LEN}" stroke-dashoffset="${RING_LEN}" transform="rotate(-90 12 12)"/>`
+        + '<path class="uw-arrow" d="M12 7.5v6.5m-3-3 3 3 3-3" stroke="currentColor" stroke-width="2.2"/></svg>';
       svg = icon.firstChild;
+      ring = svg.querySelector('.uw-ring');
+      arrow = svg.querySelector('.uw-arrow');
       document.body.appendChild(icon);
     };
+    const ease = (t) => 1 - Math.pow(1 - t, 2); // 처음엔 빠르게 나타나고 끝에서 부드럽게
     const paint = (r, animate) => {
       ensureIcon();
       const y = (1 - r) * hiddenY;
+      const full = r >= 1;
+      const tr = animate ? 'transform .28s cubic-bezier(.2,.8,.2,1), opacity .28s ease, box-shadow .2s ease, color .2s ease' : 'box-shadow .2s ease, color .2s ease';
       css(icon, {
-        transition: animate ? 'transform .26s ease-out' : 'none',
-        transform: `translateY(${y}px) scale(${r >= 1 ? 1.08 : 1})`,
-        color: r >= 1 ? '#7CFC9A' : '#bbb',
+        transition: tr,
+        transform: `translateY(${y}px) scale(${full ? 1.06 : 0.9 + r * 0.1})`,
+        opacity: String(ease(r)),
+        color: full ? '#8ef0a6' : '#d0d0d0',
+        'box-shadow': full ? '0 6px 18px rgba(0,0,0,.35), 0 0 0 5px rgba(142,240,166,.14)' : '0 6px 18px rgba(0,0,0,.35)',
       });
-      // 회전은 천천히(끝까지 당겨도 반 바퀴) + 짧은 보간으로 손가락 떨림에도 부드럽게
-      // 끄는 중엔 보간 없이 손가락과 즉시 같이(놓은 뒤 내려가는 동작만 애니메이션)
-      svg.style.setProperty('transition', animate ? 'transform .26s ease-out, opacity .26s ease-out' : 'none', 'important');
+      // 진행 링: 당긴 만큼 그려짐 / 화살표: 끝에 가까울수록 또렷 / 전체는 천천히 반 바퀴
+      ring.setAttribute('stroke-dashoffset', String(RING_LEN * (1 - r)));
+      arrow.setAttribute('stroke-opacity', String(0.25 + 0.75 * r));
+      svg.style.setProperty('transition', animate ? 'transform .28s ease-out' : 'none', 'important');
       svg.style.setProperty('transform', `rotate(${r * 180}deg)`, 'important');
-      svg.style.setProperty('opacity', String(0.35 + r * 0.65), 'important');
     };
     const hide = () => {
       if (!icon) return;
       const node = icon;
       paint(0, true);
-      setTimeout(() => { if (icon === node && !armed) { node.remove(); icon = null; svg = null; } }, 260);
+      setTimeout(() => { if (icon === node && !armed) { node.remove(); icon = null; svg = null; ring = null; arrow = null; } }, 300);
     };
     window.addEventListener('touchstart', (e) => {
       if (reloading) return;
@@ -3499,6 +3513,7 @@
         paint(1, false);
         svg.style.setProperty('transition', 'transform 1s ease-in-out', 'important');
         svg.style.setProperty('transform', 'rotate(540deg)', 'important'); // 새로고침 중 한 바퀴 천천히
+        arrow.setAttribute('stroke-opacity', '0'); // 새로고침 중엔 링만 돌게
         dlog('맨 아래에서 당겨 새로고침');
         setTimeout(() => location.reload(), 120);
         return;
