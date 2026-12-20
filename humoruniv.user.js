@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.30
+// @version      1.48.31
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.30';
+  const SCRIPT_VERSION = '1.48.31';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3401,8 +3401,14 @@
   }
 
   /* ── 맨 아래에서 더 당기면 새로고침(글 화면, ▲ 다음글이 없을 때) ──
-   *  새 글이 올라왔는지 다시 확인하려고. 바닥에서 위로 90px 이상 끌었다가 놓으면 새로고침. */
-  const PULL_RELOAD_PX = 90;
+   *  브라우저의 '맨 위에서 당겨 새로고침'을 아래쪽으로 뒤집은 모양:
+   *  - 바닥에서 위로 끄는 만큼 동그란 새로고침 아이콘이 아래에서 위로 올라오며 회전
+   *  - 다시 내리면 아이콘도 따라 내려가 사라짐
+   *  - 아이콘이 끝까지 올라온(초록) 상태에서 손을 떼야만 새로고침 */
+  const PULL_TRAVEL = 72;      // 아이콘이 끝까지 올라오는 데 필요한 끌기 거리(감쇠 적용 후, px)
+  const PULL_DAMP = 0.55;      // 손가락 이동 대비 아이콘 이동 비율(살짝 무겁게)
+  const PULL_ICON = 40;        // 아이콘 지름
+  const PULL_REST = 28;        // 끝까지 올라왔을 때 화면 아래에서 떨어진 거리
   function hasNextPost() {
     return [...document.querySelectorAll('li.next_prev_li')].some((li) => {
       if (li.style.display === 'none' || li.offsetParent === null) return false;
@@ -3413,35 +3419,70 @@
   }
   function initPullReload() {
     if (!isRead) return;
-    let startY = 0, armed = false, pull = 0, hint = null;
+    let startY = 0, armed = false, ratio = 0, icon = null, svg = null, reloading = false;
     const atBottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
-    const showHint = (ratio) => {
-      if (!hint) {
-        hint = el('uw-pull', { display: 'block', position: 'fixed', left: '50%', bottom: '18px', transform: 'translateX(-50%)',
-          'z-index': '2147483646', padding: '7px 14px', 'border-radius': '16px', background: 'rgba(40,40,40,.92)',
-          color: '#ddd', font: '13px/1.2 -apple-system, sans-serif', 'pointer-events': 'none', transition: 'opacity .1s' });
-        document.body.appendChild(hint);
-      }
-      hint.textContent = ratio >= 1 ? '↻ 놓으면 새로고침' : '↑ 더 당기면 새로고침';
-      css(hint, { opacity: String(Math.min(1, 0.3 + ratio * 0.7)), color: ratio >= 1 ? '#7CFC9A' : '#ddd' });
+    const hiddenY = PULL_ICON + PULL_REST + 8; // 화면 밖(아래)
+    const ensureIcon = () => {
+      if (icon) return;
+      icon = el('uw-pull', {
+        display: 'flex', 'align-items': 'center', 'justify-content': 'center',
+        position: 'fixed', left: '50%', bottom: `${PULL_REST}px`, width: `${PULL_ICON}px`, height: `${PULL_ICON}px`,
+        'margin-left': `${-PULL_ICON / 2}px`, 'border-radius': '50%', background: '#2b2b2b',
+        'box-shadow': '0 2px 8px rgba(0,0,0,.45)', 'z-index': '2147483646', 'pointer-events': 'none',
+        transform: `translateY(${hiddenY}px)`, 'will-change': 'transform',
+      });
+      icon.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="display:block">'
+        + '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>';
+      svg = icon.firstChild;
+      document.body.appendChild(icon);
     };
-    const clear = () => { armed = false; pull = 0; hint?.remove(); hint = null; };
+    const paint = (r, animate) => {
+      ensureIcon();
+      const y = (1 - r) * hiddenY;
+      css(icon, {
+        transition: animate ? 'transform .22s ease-out' : 'none',
+        transform: `translateY(${y}px) scale(${r >= 1 ? 1.08 : 1})`,
+        color: r >= 1 ? '#7CFC9A' : '#bbb',
+      });
+      svg.style.setProperty('transform', `rotate(${r * 300}deg)`, 'important');
+      svg.style.setProperty('opacity', String(0.35 + r * 0.65), 'important');
+    };
+    const hide = () => {
+      if (!icon) return;
+      const node = icon;
+      paint(0, true);
+      setTimeout(() => { if (icon === node && !armed) { node.remove(); icon = null; svg = null; } }, 260);
+    };
     window.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1 || !atBottom() || hasNextPost()) { armed = false; return; }
-      if (e.target instanceof Element && (e.target.closest('uw-mini, uw-debug') || e.target instanceof HTMLVideoElement)) { armed = false; return; }
-      armed = true; startY = e.touches[0].clientY; pull = 0;
+      if (reloading) return;
+      armed = false;
+      if (e.touches.length !== 1 || !atBottom() || hasNextPost()) return;
+      if (e.target instanceof Element && (e.target.closest('uw-mini, uw-debug') || e.target instanceof HTMLVideoElement)) return;
+      armed = true; startY = e.touches[0].clientY; ratio = 0;
     }, { capture: true, passive: true });
     window.addEventListener('touchmove', (e) => {
-      if (!armed) return;
-      pull = startY - e.touches[0].clientY; // 위로 끌수록 +
-      if (pull > 10 && atBottom()) showHint(pull / PULL_RELOAD_PX);
-      else if (pull <= 0) { hint?.remove(); hint = null; }
+      if (!armed || reloading) return;
+      if (!atBottom()) { ratio = 0; hide(); return; }
+      const pull = Math.max(0, startY - e.touches[0].clientY) * PULL_DAMP;
+      ratio = Math.min(1, pull / PULL_TRAVEL);
+      if (ratio > 0.02) paint(ratio, false); else hide();
     }, { capture: true, passive: true });
-    window.addEventListener('touchend', () => {
-      if (armed && pull >= PULL_RELOAD_PX && atBottom()) { dlog('맨 아래에서 당겨 새로고침'); location.reload(); return; }
-      clear();
-    }, { capture: true, passive: true });
-    window.addEventListener('touchcancel', clear, { capture: true, passive: true });
+    const end = () => {
+      if (!armed || reloading) return;
+      armed = false;
+      if (ratio >= 1) {
+        reloading = true;
+        paint(1, false);
+        svg.style.setProperty('transition', 'transform .6s linear', 'important');
+        svg.style.setProperty('transform', 'rotate(660deg)', 'important'); // 새로고침 중 회전
+        dlog('맨 아래에서 당겨 새로고침');
+        setTimeout(() => location.reload(), 120);
+        return;
+      }
+      hide();
+    };
+    window.addEventListener('touchend', end, { capture: true, passive: true });
+    window.addEventListener('touchcancel', () => { armed = false; hide(); }, { capture: true, passive: true });
   }
 
   injectStyles();
