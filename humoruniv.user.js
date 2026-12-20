@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.35
+// @version      1.48.36
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.35';
+  const SCRIPT_VERSION = '1.48.36';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3405,10 +3405,11 @@
    *  - 바닥에서 위로 끄는 만큼 동그란 새로고침 아이콘이 아래에서 위로 올라오며 회전
    *  - 다시 내리면 아이콘도 따라 내려가 사라짐
    *  - 아이콘이 끝까지 올라온(초록) 상태에서 손을 떼야만 새로고침 */
-  const PULL_TRAVEL = 72;      // 아이콘이 끝까지 올라오는 데 필요한 끌기 거리(감쇠 적용 후, px)
-  const PULL_DAMP = 0.55;      // 손가락 이동 대비 아이콘 이동 비율(살짝 무겁게)
   const PULL_ICON = 40;        // 아이콘 지름
   const PULL_REST = 110;       // 끝까지 올라왔을 때 화면 아래에서 떨어진 거리
+  // 아이콘이 손가락과 1:1로 움직이도록: 끌기 거리 = 아이콘이 화면 밖에서 끝 위치까지 올라오는 거리
+  const PULL_TRAVEL = PULL_ICON + PULL_REST + 8;
+  const PULL_DAMP = 1;
   function hasNextPost() {
     return [...document.querySelectorAll('li.next_prev_li')].some((li) => {
       if (li.style.display === 'none' || li.offsetParent === null) return false;
@@ -3440,12 +3441,13 @@
       ensureIcon();
       const y = (1 - r) * hiddenY;
       css(icon, {
-        transition: animate ? 'transform .26s ease-out' : 'transform .08s linear',
+        transition: animate ? 'transform .26s ease-out' : 'none',
         transform: `translateY(${y}px) scale(${r >= 1 ? 1.08 : 1})`,
         color: r >= 1 ? '#7CFC9A' : '#bbb',
       });
       // 회전은 천천히(끝까지 당겨도 반 바퀴) + 짧은 보간으로 손가락 떨림에도 부드럽게
-      svg.style.setProperty('transition', 'transform .18s ease-out, opacity .18s ease-out', 'important');
+      // 끄는 중엔 보간 없이 손가락과 즉시 같이(놓은 뒤 내려가는 동작만 애니메이션)
+      svg.style.setProperty('transition', animate ? 'transform .26s ease-out, opacity .26s ease-out' : 'none', 'important');
       svg.style.setProperty('transform', `rotate(${r * 180}deg)`, 'important');
       svg.style.setProperty('opacity', String(0.35 + r * 0.65), 'important');
     };
