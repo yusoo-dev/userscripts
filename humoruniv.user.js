@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.26
+// @version      1.48.27
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.26';
+  const SCRIPT_VERSION = '1.48.27';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -1144,7 +1144,7 @@
     for (const n of nums) { const v = Number(n); if (v && !cur.has(v)) { cur.add(v); changed = true; } }
     if (!changed) return false;
     store2.set(`uw-known:${key}`, [...cur].sort((a, b) => b - a).slice(0, KNOWN_MAX));
-    dlog(`known+ ${key} → ${cur.size}개`);
+    dlog(`known+ ${key} → ${cur.size}개`, true);
     return true;
   }
   // 확실한 목록 조각(최신부터 이어진 범위)을 받았을 때: 그 범위(minN 이상)에 있었는데 지금 없는 번호는
@@ -1155,7 +1155,7 @@
     const keep = known.filter((n) => n < minN || present.has(n));
     if (keep.length === known.length) return false;
     store2.set(`uw-known:${key}`, keep);
-    dlog(`known- ${key}: ${known.filter((n) => !keep.includes(n)).join(',')}`);
+    dlog(`${keyLabel(key)}: 목록에서 사라진 글 ${known.length - keep.length}개 정리(옮겨감·삭제·숨김)`);
     return true;
   }
   // 받은 목록 페이지(1쪽, 최신부터)로 모음 갱신: 보이는 글 추가 + 범위 안에서 사라진 글 제거
@@ -1248,7 +1248,7 @@
           if (USE_SEARCH_CHECK && !has && res[k] && !res[k].done) await checkListNewBySearch(k);
           has = has || knownHasNew(k);
         }
-        dlog(`판정 ${k}: plain=${JSON.stringify(res[k])} → ${has}`);
+        if (lastJudge[k] !== has) { lastJudge[k] = has; dlog(`새 글 · ${keyLabel(k)}: ${has ? '생김 🔴' : '없음'}`); } dlog(`판정 ${k}: plain=${JSON.stringify(res[k])} → ${has}`, true);
         save(k, has);
       }
     }
@@ -1334,9 +1334,10 @@
   if (/^#(log|uwdebug)$/.test(location.hash)) { try { sessionStorage.setItem('uw-debug', '1'); } catch {} }
   var dlogs = [];
   // 기록은 항상 모아 둠(최근 100줄) → [로그] 버튼으로 열면 그 전 기록도 보임
-  function dlog(m) {
+  // dev=true: 개발용 세부 기록(복사본에만), false: 읽기 쉬운 기록(화면에도 표시)
+  function dlog(m, dev = false) {
     if (!dlogs) return;
-    dlogs.push(`${new Date().toTimeString().slice(0, 8)} ${m}`);
+    dlogs.push({ t: new Date().toTimeString().slice(0, 5), m, dev });
     if (dlogs.length > 100) dlogs.splice(0, dlogs.length - 100);
     if (DEBUG_ON) renderDebug();
   }
@@ -1420,25 +1421,86 @@
       lines.push(`CSS ${st}: ${(l.getAttribute('href') || '').slice(0, 90)}`);
     }
     lines.push(`html.class="${document.documentElement.className}" body.class="${document.body?.className || ''}"`);
-    return lines.concat('— 로그 —', dlogs.slice(-25)).join('\n');
+    return lines.concat('— 로그 —', dlogs.slice(-40).map((d) => `${d.t} ${d.dev ? '· ' : ''}${d.m}`)).join('\n');
   }
+  const lastJudge = {}; // 새 글 판정이 바뀔 때만 기록
+  // 목록 키 → 사람이 읽는 이름(ㅇㅎ, ㅎㅂ, 얼굴인식…)
+  function keyLabel(key) {
+    const [t, sk] = String(key).split('|');
+    if (sk) return kwFromSk(sk) || sk;
+    return NAVI_BOARDS.find((b) => b.table === t)?.name || t;
+  }
+  // 화면용 요약: 지금 상태를 문장으로
+  function debugReadable() {
+    const L = [];
+    const boardName = NAVI_BOARDS.find((b) => b.table === table)?.name || table || '-';
+    const sk = currentRawSk();
+    L.push(`■ 지금 보는 곳: ${boardName}${sk ? ` (${kwFromSk(sk)} 검색)` : ''} ${isRead ? `글 #${params.get('number')}` : isList ? '목록' : ''}`);
+    L.push(`   스크립트 v${SCRIPT_VERSION} · ${/로그아웃/.test(document.body?.textContent || '') ? '로그인됨' : '로그인 안 됨'}`);
+    L.push('');
+    L.push('■ 새 글 (빨간 점)');
+    const read = readSetFor(SEARCH_TABLE);
+    for (const { label, sk: s2 } of QUICK_SEARCH_KEYWORDS) {
+      const k = listKey(SEARCH_TABLE, s2);
+      const seen = Number(store2.get(`uw-seen:${k}`)) || 0;
+      const known = (store2.get(`uw-known:${k}`) || []).map(Number);
+      const unread = known.filter((n) => n > seen && !read.has(String(n))).length;
+      const dot = !!store2.get(`uw-new:${k}`)?.has;
+      L.push(`   ${label}: ${dot ? '🔴 켜짐' : '⚪ 꺼짐'} · 마지막으로 읽은 글 ${seen ? `#${seen}` : '없음'} · 그 뒤 안 읽은 글 ${unread}개`);
+    }
+    const vids = [...allVideos()];
+    if (vids.length) {
+      L.push('');
+      L.push(`■ 영상 ${vids.length}개`);
+      vids.forEach((v, i) => {
+        const st = v.error ? `오류(${v.error.code})` : v.readyState < 2 ? '불러오는 중' : v.paused ? '정지' : '재생 중';
+        L.push(`   ${i + 1}번: ${st}${nativeControlsMode ? ' · 기본 컨트롤 사용 중' : ''}`);
+      });
+      const touchOk = uwEvCount.touchAel + uwEvCount.pointerAel > 0;
+      L.push(`   터치 전달: ${touchOk ? '정상' : uwEvCount.click ? '❗터치 없이 클릭만 옴(브라우저 문제)' : '아직 터치 안 함'}`);
+    }
+    if (isRead) {
+      L.push('');
+      const voted = new Set(store2.get(`uw-voted:${table}`) || []).has(params.get('number'));
+      L.push(`■ 자동 추천: ${voted ? '이 글은 처리함' : '아직 안 함'}`);
+    }
+    L.push('');
+    const blockMin = Math.max(0, ((Number(store2.get('uw-search-block-until')) || 0) - Date.now()) / 60000 | 0);
+    L.push(`■ 사이트 검색 제한: ${blockMin ? `❗차단됨 (${blockMin}분 남음)` : '정상'}`);
+    const themeCss = [...document.querySelectorAll('link[rel~="stylesheet"]')].some((l) => /dark/i.test(l.getAttribute('href') || ''));
+    L.push(`■ 테마: ${/theme_color=dark/.test(document.cookie) ? '다크' : '기본'}${themeCss ? '' : /theme_color=dark/.test(document.cookie) ? ' ❗다크 스타일 파일이 안 들어옴' : ''}`);
+    const rec = dlogs.filter((d) => !d.dev).slice(-15);
+    L.push('');
+    L.push('■ 최근 기록');
+    if (!rec.length) L.push('   (없음)');
+    for (const d of rec) L.push(`   ${d.t}  ${d.m}`);
+    L.push('');
+    L.push('※ [복사]하면 개발용 상세 정보까지 함께 복사돼요');
+    return L.join('\n');
+  }
+
   let debugBox = null;
+  let debugDetail = false; // 화면에 상세(개발용) 보기
   function renderDebug() {
     if (!DEBUG_ON || !document.body) return;
     if (!debugBox) {
       debugBox = el('uw-debug', { display: 'block', position: 'fixed', left: '4px', right: '4px', bottom: '4px', 'max-height': '55vh',
-        overflow: 'auto', 'z-index': '2147483647', background: 'rgba(0,0,0,.92)', color: '#7CFC9A', padding: '8px',
-        font: '11px/1.45 monospace', 'white-space': 'pre-wrap', 'word-break': 'break-all', 'border-radius': '8px' });
+        overflow: 'auto', 'z-index': '2147483647', background: 'rgba(20,20,20,.96)', color: '#e6e6e6', padding: '10px 12px',
+        font: '13px/1.6 -apple-system, sans-serif', 'white-space': 'pre-wrap', 'word-break': 'keep-all', 'border-radius': '10px',
+        'box-shadow': '0 4px 20px rgba(0,0,0,.5)' });
       const bar = el('uw-debugbar', { display: 'flex', gap: '6px', 'margin-bottom': '6px' });
       const mk = (txt, fn) => { const b = el('uw-dbtn', { display: 'inline-block', padding: '4px 10px', background: '#333', color: '#fff', 'border-radius': '6px' }); b.textContent = txt; b.addEventListener('click', fn); bar.appendChild(b); };
-      mk('복사', () => { navigator.clipboard?.writeText(debugText()).then(() => dlog('복사됨'), () => dlog('복사 실패')); });
+      mk('복사', () => { navigator.clipboard?.writeText(debugText()).then(() => dlog('복사됨 (상세 정보 포함)'), () => dlog('복사 실패')); });
+      mk('상세', () => { debugDetail = !debugDetail; renderDebug(); });
       mk('다시 확인', () => { for (const { sk } of QUICK_SEARCH_KEYWORDS) localStorage.removeItem(`uw-new:${listKey(SEARCH_TABLE, sk)}`); refreshNewMarks(); });
       mk('끄기', () => { if (DEBUG_ON) toggleDebug(); });
       debugBox.appendChild(bar);
       debugBox.appendChild(el('uw-debugtxt', { display: 'block' }));
       document.body.appendChild(debugBox);
     }
-    debugBox.lastChild.textContent = debugText();
+    const txt = debugBox.lastChild;
+    txt.textContent = debugDetail ? debugText() : debugReadable();
+    css(txt, debugDetail ? { font: '11px/1.45 monospace', 'word-break': 'break-all', color: '#9fdfa9' } : { font: '13px/1.6 -apple-system, sans-serif', 'word-break': 'keep-all', color: '#e6e6e6' });
   }
 
   function initNewMarks() {
@@ -1489,7 +1551,7 @@
   function enableNativeControlsMode() {
     if (nativeControlsMode) return;
     nativeControlsMode = true;
-    dlog('터치 이벤트 없음 → 기본 컨트롤로 전환');
+    dlog('이 페이지는 터치가 전달되지 않아 영상을 기본 컨트롤로 바꿈');
     for (const v of allVideos()) {
       v.controls = true;
       if (v.uwMini) css(v.uwMini, { display: 'none' });
@@ -1512,8 +1574,8 @@
       if (hookedVideos.has(v)) continue;
       hookedVideos.add(v);
       // 진단: 영상 자체에 이벤트가 도착하는지(target 단계)
-      v.addEventListener('pointerdown', () => dlog(`포인터(영상 자체) 영상${[...allVideos()].indexOf(v)}`), { passive: true });
-      v.addEventListener('touchstart', () => dlog(`터치(영상 자체) 영상${[...allVideos()].indexOf(v)}`), { passive: true });
+      v.addEventListener('pointerdown', () => dlog(`포인터(영상 자체) 영상${[...allVideos()].indexOf(v)}`, true), { passive: true });
+      v.addEventListener('touchstart', () => dlog(`터치(영상 자체) 영상${[...allVideos()].indexOf(v)}`, true), { passive: true });
       // 스크립트가 펼친 영상은 "사용자 재생"으로 취급하지 않음(화면 밖에서 재생 방지)
       if (!isAutoExpanded(v)) markIfInsertedByUser(v);
       trimNativeControls(v);
@@ -1795,7 +1857,7 @@
     const v = videoAtEvent(e);
     if (!v) return;
     const viaPointer = Date.now() - lastPointerDownAt < 800;
-    dlog(`클릭 영상${[...allVideos()].indexOf(v)} 포인터경유=${viaPointer ? 'Y' : 'N'}`);
+    dlog(`클릭 영상${[...allVideos()].indexOf(v)} 포인터경유=${viaPointer ? 'Y' : 'N'}`, true);
     if (viaPointer || Date.now() - lastTapToggleAt < 800) return;
     if (nativeControlsMode) return; // 기본 컨트롤이 처리
     // 페이지가 열린 뒤 터치·포인터가 한 번도 안 왔는데 클릭은 옴 → 기본 컨트롤로 전환(이번 탭은 기본 컨트롤이 아직 없으니 직접 토글)
@@ -1809,7 +1871,7 @@
     lastPointerDownAt = Date.now();
     const v = videoAtEvent(e);
     if (press) { endPress(press, { cancelled: true }); press = null; }
-    if (v) dlog(`탭↓ 대상=${e.target.tagName}${e.target.className ? '.' + String(e.target.className).slice(0, 30) : ''} 영상${[...allVideos()].indexOf(v)} paused=${v.paused} ready=${v.readyState} net=${v.networkState} err=${v.error?.code || '-'}`);
+    if (v) dlog(`탭↓ 대상=${e.target.tagName}${e.target.className ? '.' + String(e.target.className).slice(0, 30) : ''} 영상${[...allVideos()].indexOf(v)} paused=${v.paused} ready=${v.readyState} net=${v.networkState} err=${v.error?.code || '-'}`, true);
     if (!(v instanceof HTMLVideoElement) || !e.isPrimary) return;
     if (document.fullscreenElement === v) return;
     if (seekVideoFrom(e)) return; // 영상 하단 탐색 영역은 재생바 조작으로 처리
@@ -1904,11 +1966,11 @@
       const hit = t ? hitIdx(t.clientX, t.clientY) : -1;
       // 영상 밖이어도 기록(터치가 페이지에 오긴 하는지 확인용). 좌표와 영상 위치를 함께 남김
       const v0 = allVideos()[0]?.getBoundingClientRect();
-      dlog(`터치시작 ${t ? `${t.clientX | 0},${t.clientY | 0}` : '-'} 대상=${e.target.tagName}${typeof e.target.className === 'string' && e.target.className ? '.' + e.target.className.slice(0, 20) : ''} ${hit >= 0 ? `영상${hit}` : '영상밖'}${v0 ? ` (영상0: ${v0.left | 0},${v0.top | 0}~${v0.right | 0},${v0.bottom | 0})` : ''}`);
+      dlog(`터치시작 ${t ? `${t.clientX | 0},${t.clientY | 0}` : '-'} 대상=${e.target.tagName}${typeof e.target.className === 'string' && e.target.className ? '.' + e.target.className.slice(0, 20) : ''} ${hit >= 0 ? `영상${hit}` : '영상밖'}${v0 ? ` (영상0: ${v0.left | 0},${v0.top | 0}~${v0.right | 0},${v0.bottom | 0})` : ''}`, true);
     }, { capture: true, passive: true });
     window.addEventListener('pointerdown', (e) => {
       const hit = hitIdx(e.clientX, e.clientY);
-      if (hit >= 0) dlog(`포인터(window) 영상${hit} 대상=${e.target.tagName} 종류=${e.pointerType}`);
+      if (hit >= 0) dlog(`포인터(window) 영상${hit} 대상=${e.target.tagName} 종류=${e.pointerType}`, true);
     }, { capture: true, passive: true });
     window.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { capture: true, passive: true });
     initEventCounters();
@@ -2144,7 +2206,7 @@
     // 예비: 터치/포인터 이벤트가 안 오는 상황(가끔 브라우저가 click만 보냄)에도 재생바 탭으로 이동
     seekArea.addEventListener('click', (e) => {
       if (Date.now() - lastPointerDownAt < 800) return; // 포인터로 이미 처리됨
-      dlog('클릭으로 탐색');
+      dlog('클릭으로 탐색', true);
       seekTo(e.clientX);
     });
 
@@ -2803,9 +2865,9 @@
         const doc = await fetchDoc(url, true);
         if (doc.querySelector('.post_item')) {
           got = rowsToItems(doc, url, ctx.hideAi ?? hideAiFor(ctx.listUrl), '');
-          dlog(`refreshTop: 검색 1쪽으로 보충 ${got.length}개`);
+          dlog(`▲ 다음글 보충: 검색 1쪽에서 ${got.length}개 불러옴`);
         }
-      } catch (e) { dlog(`refreshTop 검색 실패 ${e && e.message}`); }
+      } catch (e) { dlog(`▲ 다음글 보충 실패(${e && e.message})`); }
     }
     if (!got?.length) return false;
     const known = new Set(ctx.items.map((it) => it.n));
@@ -3238,15 +3300,15 @@
     if (!num) return;
     const key = `uw-voted:${table}`;
     const voted = new Set(store2.get(key) || []);
-    if (voted.has(num)) { dlog(`자동추천: 이미 처리한 글`); return; }
+    if (voted.has(num)) { dlog('자동 추천: 이미 추천한 글이라 건너뜀'); return; }
     const run = () => {
-      if (typeof window.recomm_ok !== 'function') { dlog('자동추천: 추천 함수 없음'); return; }
-      if (!/로그아웃/.test(document.body?.textContent || '')) { dlog('자동추천: 로그인 안 됨'); return; }
+      if (typeof window.recomm_ok !== 'function') { dlog('자동 추천: 이 페이지엔 추천 버튼이 없음'); return; }
+      if (!/로그아웃/.test(document.body?.textContent || '')) { dlog('자동 추천: 로그인이 안 돼 있어 건너뜀'); return; }
       const origAlert = window.alert, origConfirm = window.confirm;
-      window.alert = (m) => dlog(`자동추천 알림: ${m}`);
-      window.confirm = (m) => { dlog(`자동추천 확인: ${m} → 예`); return true; };
-      try { window.recomm_ok(); dlog('자동추천: 실행'); }
-      catch (e) { dlog(`자동추천 오류: ${e && e.message}`); }
+      window.alert = (m) => dlog(`자동 추천 → 사이트 응답: ${m}`);
+      window.confirm = (m) => { dlog(`자동추천 확인: ${m} → 예`, true); return true; };
+      try { window.recomm_ok(); dlog('자동 추천: 추천 누름'); }
+      catch (e) { dlog(`자동 추천 오류: ${e && e.message}`); }
       setTimeout(() => { window.alert = origAlert; window.confirm = origConfirm; }, 4000); // 응답 후 뜨는 알림까지 숨김
       voted.add(num);
       store2.set(key, [...voted].slice(-3000));
