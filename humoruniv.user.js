@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.32
+// @version      1.48.33
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.32';
+  const SCRIPT_VERSION = '1.48.33';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3419,7 +3419,7 @@
   }
   function initPullReload() {
     if (!isRead) return;
-    let startY = 0, armed = false, ratio = 0, icon = null, svg = null, reloading = false;
+    let startY = 0, armed = false, pulled = false, ratio = 0, icon = null, svg = null, reloading = false;
     const atBottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
     const hiddenY = PULL_ICON + PULL_REST + 8; // 화면 밖(아래)
     const ensureIcon = () => {
@@ -3458,23 +3458,30 @@
       armed = false;
       if (e.touches.length !== 1 || !atBottom() || hasNextPost()) return;
       if (e.target instanceof Element && (e.target.closest('uw-mini, uw-debug') || e.target instanceof HTMLVideoElement)) return;
-      armed = true; startY = e.touches[0].clientY; ratio = 0;
+      armed = true; pulled = false; startY = e.touches[0].clientY; ratio = 0;
       listenMove(true);
       document.documentElement.style.setProperty('overscroll-behavior-y', 'none', 'important'); // 바닥 바운스·당김 효과 끔
     }, { capture: true, passive: true });
     // 당기는 동안은 페이지 스크롤·브라우저 바운스를 막음(non-passive). 처음 위치보다 아래로 내리면 해제 → 평소 스크롤.
-    //  평소 스크롤 성능을 위해 바닥에서 시작한 터치 동안에만 등록했다가 끝나면 뗌.
+    //  터치 도중에 등록하면 브라우저가 이미 스크롤로 처리해 막을 수 없음 → 글 화면에서는 처음부터 등록.
+    //  (바닥에서 시작한 터치가 아니면 즉시 반환하므로 평소 스크롤 부담은 거의 없음)
     const onMove = (e) => {
       if (reloading) { if (e.cancelable) e.preventDefault(); return; }
       if (!armed) return;
       const raw = startY - e.touches[0].clientY; // 위로 끌수록 +
-      if (raw <= 0 && ratio <= 0.02) { armed = false; hide(); return; } // 아래로 스크롤하려는 것 → 손 뗌
+      // 처음 움직임이 아래쪽(위로 스크롤하려는 것)이면 손 뗌 → 평소 스크롤. 한 번이라도 당겼으면 손 뗄 때까지 스크롤 잠금.
+      if (!pulled) {
+        if (raw < -6) { armed = false; return; }
+        if (raw <= 0) return;
+        pulled = true;
+      }
       if (e.cancelable) e.preventDefault();
       const pull = Math.max(0, raw) * PULL_DAMP;
       ratio = Math.min(1, pull / PULL_TRAVEL);
       if (ratio > 0.02) paint(ratio, false); else hide();
     };
-    const listenMove = (on) => (on ? window.addEventListener : window.removeEventListener).call(window, 'touchmove', onMove, { capture: true, passive: false });
+    window.addEventListener('touchmove', onMove, { capture: true, passive: false });
+    const listenMove = () => {};
     const end = () => {
       document.documentElement.style.removeProperty('overscroll-behavior-y');
       if (!reloading) listenMove(false);
