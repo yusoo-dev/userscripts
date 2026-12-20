@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.27
+// @version      1.48.28
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.27';
+  const SCRIPT_VERSION = '1.48.28';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3317,7 +3317,85 @@
     if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
   }
 
+  /* ── 자동 로그인 ──
+   *  비밀번호는 스크립트 코드·localStorage에 두지 않고 브라우저 비밀번호 저장소(Credential Management API)에 맡김.
+   *  1) 처음엔 직접 로그인: 로그인 폼 제출 순간 아이디·비밀번호를 브라우저 저장소에 저장(navigator.credentials.store)
+   *  2) 이후 로그아웃 상태면: 저장된 계정을 받아(navigator.credentials.get) 로그인 화면에서 채우고 제출
+   *  - 실패 반복 방지: 자동 시도는 10분에 1번. 비밀번호를 바꾸면 다음 직접 로그인 때 새 값으로 갱신됨.
+   */
+  const AUTO_LOGIN = true;
+  const AUTO_LOGIN_GAP_MS = 10 * 60 * 1000;
+  const isLoggedIn = () => /로그아웃/.test(document.body?.textContent || '');
+  const findLoginForm = () => {
+    const pw = document.querySelector('input[type="password"]');
+    const form = pw?.form;
+    if (!form) return null;
+    const id = [...form.querySelectorAll('input')].find((i) => i !== pw && /^(text|email|tel|)$/i.test(i.type || '') && i.offsetParent !== null)
+      || [...form.querySelectorAll('input[type="text"], input:not([type])')][0];
+    return id ? { form, id, pw } : null;
+  };
+  function initAutoLogin() {
+    if (!AUTO_LOGIN) return;
+    const credOk = typeof window.PasswordCredential === 'function' && !!navigator.credentials;
+    const onReady = async () => {
+      const lf = findLoginForm();
+      // 1) 직접 로그인할 때 저장
+      if (lf && credOk) {
+        lf.form.addEventListener('submit', () => {
+          if (!lf.id.value || !lf.pw.value) return;
+          try {
+            const c = new window.PasswordCredential({ id: lf.id.value, password: lf.pw.value, name: lf.id.value });
+            navigator.credentials.store(c).then(() => { store2.set('uw-autologin-has', 1); dlog('자동 로그인: 계정을 브라우저 저장소에 저장함'); }, () => {});
+          } catch {}
+        }, { capture: true });
+      }
+      if (isLoggedIn()) return;
+      if (!credOk) { dlog('자동 로그인: 이 브라우저는 계정 저장 기능을 지원하지 않음'); return; }
+      const last = Number(store2.get('uw-autologin-at')) || 0;
+      if (Date.now() - last < AUTO_LOGIN_GAP_MS) return;
+      // 2) 로그인 화면이면 저장된 계정으로 채우고 제출
+      if (lf) {
+        let cred = null;
+        try { cred = await navigator.credentials.get({ password: true, mediation: 'optional' }); } catch {}
+        if (!cred?.password) { store2.set('uw-autologin-has', 0); dlog('자동 로그인: 저장된 계정 없음(한 번 직접 로그인하면 저장돼요)'); return; }
+        store2.set('uw-autologin-has', 1);
+        store2.set('uw-autologin-at', Date.now());
+        const set = (inp, v) => { inp.value = v; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+        set(lf.id, cred.id); set(lf.pw, cred.password);
+        const keep = [...lf.form.querySelectorAll('input[type="checkbox"]')].find((c) => /유지|자동|auto|keep|save/i.test(`${c.name} ${c.id} ${c.closest('label')?.textContent || ''} ${c.nextSibling?.textContent || ''}`));
+        if (keep && !keep.checked) keep.click(); // 로그인 유지
+        dlog('자동 로그인: 저장된 계정으로 로그인 시도');
+        const btn = lf.form.querySelector('[type="submit"], input[type="image"], button');
+        if (btn) btn.click(); else if (lf.form.requestSubmit) lf.form.requestSubmit(); else lf.form.submit();
+        return;
+      }
+      // 3) 다른 화면에서 로그아웃 상태 → 저장된 계정이 있을 때만 로그인 화면으로(10분에 1번)
+      if (!Number(store2.get('uw-autologin-has'))) return;
+      if (Date.now() - (Number(store2.get('uw-autologin-nav-at')) || 0) < AUTO_LOGIN_GAP_MS) return;
+      store2.set('uw-autologin-nav-at', Date.now());
+      const link = [...document.querySelectorAll('a')].find((a) => a.textContent.trim() === '로그인' && !a.closest('uw-navi'));
+      if (link?.href && !/^javascript/i.test(link.getAttribute('href') || '')) {
+        try { sessionStorage.setItem('uw-autologin-return', location.href); } catch {}
+        dlog('자동 로그인: 로그인 화면으로 이동');
+        location.href = link.href;
+      } else {
+        dlog('자동 로그인: 로그인 화면 링크를 찾지 못함');
+      }
+    };
+    // 로그인 후 원래 보던 화면으로 돌아가기
+    const back = (() => { try { return sessionStorage.getItem('uw-autologin-return'); } catch { return null; } })();
+    const goBack = () => {
+      if (back && isLoggedIn() && !findLoginForm()) {
+        try { sessionStorage.removeItem('uw-autologin-return'); } catch {}
+        if (back !== location.href) location.replace(back);
+      }
+    };
+    const go = () => { goBack(); onReady(); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true }); else go();
+  }
+
   injectStyles();
+  initAutoLogin();
   initAutoRecommend();
   initSinglePlayback(); // 자동재생보다 먼저 등록해야 초기 중복 재생을 잡음
   initSeekGesture();
