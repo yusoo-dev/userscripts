@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.29
+// @version      1.48.30
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.29';
+  const SCRIPT_VERSION = '1.48.30';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3400,7 +3400,52 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true }); else go();
   }
 
+  /* ── 맨 아래에서 더 당기면 새로고침(글 화면, ▲ 다음글이 없을 때) ──
+   *  새 글이 올라왔는지 다시 확인하려고. 바닥에서 위로 90px 이상 끌었다가 놓으면 새로고침. */
+  const PULL_RELOAD_PX = 90;
+  function hasNextPost() {
+    return [...document.querySelectorAll('li.next_prev_li')].some((li) => {
+      if (li.style.display === 'none' || li.offsetParent === null) return false;
+      if (!/다음글/.test(li.querySelector('.btn')?.textContent || '')) return false;
+      const href = li.querySelector('a')?.getAttribute('href') || '';
+      return href && href !== '#' && !/^javascript/i.test(href);
+    });
+  }
+  function initPullReload() {
+    if (!isRead) return;
+    let startY = 0, armed = false, pull = 0, hint = null;
+    const atBottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+    const showHint = (ratio) => {
+      if (!hint) {
+        hint = el('uw-pull', { display: 'block', position: 'fixed', left: '50%', bottom: '18px', transform: 'translateX(-50%)',
+          'z-index': '2147483646', padding: '7px 14px', 'border-radius': '16px', background: 'rgba(40,40,40,.92)',
+          color: '#ddd', font: '13px/1.2 -apple-system, sans-serif', 'pointer-events': 'none', transition: 'opacity .1s' });
+        document.body.appendChild(hint);
+      }
+      hint.textContent = ratio >= 1 ? '↻ 놓으면 새로고침' : '↑ 더 당기면 새로고침';
+      css(hint, { opacity: String(Math.min(1, 0.3 + ratio * 0.7)), color: ratio >= 1 ? '#7CFC9A' : '#ddd' });
+    };
+    const clear = () => { armed = false; pull = 0; hint?.remove(); hint = null; };
+    window.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1 || !atBottom() || hasNextPost()) { armed = false; return; }
+      if (e.target instanceof Element && (e.target.closest('uw-mini, uw-debug') || e.target instanceof HTMLVideoElement)) { armed = false; return; }
+      armed = true; startY = e.touches[0].clientY; pull = 0;
+    }, { capture: true, passive: true });
+    window.addEventListener('touchmove', (e) => {
+      if (!armed) return;
+      pull = startY - e.touches[0].clientY; // 위로 끌수록 +
+      if (pull > 10 && atBottom()) showHint(pull / PULL_RELOAD_PX);
+      else if (pull <= 0) { hint?.remove(); hint = null; }
+    }, { capture: true, passive: true });
+    window.addEventListener('touchend', () => {
+      if (armed && pull >= PULL_RELOAD_PX && atBottom()) { dlog('맨 아래에서 당겨 새로고침'); location.reload(); return; }
+      clear();
+    }, { capture: true, passive: true });
+    window.addEventListener('touchcancel', clear, { capture: true, passive: true });
+  }
+
   injectStyles();
+  initPullReload();
   initAutoLogin();
   initAutoRecommend();
   initSinglePlayback(); // 자동재생보다 먼저 등록해야 초기 중복 재생을 잡음
