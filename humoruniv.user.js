@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.24
+// @version      1.48.25
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.24';
+  const SCRIPT_VERSION = '1.48.25';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -262,8 +262,19 @@
     // 맨 왼쪽: 현재 게시판 1페이지 목록 (회색 목록 아이콘)
     if (table) {
       const home = document.createElement('a');
-      home.href = `/board/list.html?table=${encodeURIComponent(table)}`;
-      home.setAttribute('aria-label', '현재 게시판 목록');
+      // ㅇㅎ·ㅎㅂ로 보던 중이면 그 검색 목록, 아니면 현재 게시판 1페이지
+      const homeSk = (() => {
+        const cur = currentRawSk();
+        if (cur) return cur;
+        if (!isRead) return '';
+        try {
+          const ctx = JSON.parse(sessionStorage.getItem(NAV_KEY(table)) || 'null');
+          if (ctx?.items?.some((it) => it.n === params.get('number'))) return (ctx.progressKey || '').split('|')[1] || '';
+        } catch {}
+        return '';
+      })();
+      home.href = homeSk ? buildSearchUrl(homeSk) : `/board/list.html?table=${encodeURIComponent(table)}`;
+      home.setAttribute('aria-label', homeSk ? '검색 목록' : '현재 게시판 목록');
       css(home, {
         display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0',
         width: '30px', height: '30px', margin: '0', padding: '0', color: '#9a9a9a', 'text-decoration': 'none',
@@ -1021,7 +1032,7 @@
   function rowVisibleFor(el, t, hideAi, blocked) {
     const title = (el.querySelector('.link_hover')?.textContent || el.querySelector('a[href*="read.html"]')?.textContent || '').trim();
     if (blocked.size && blocked.has(rowNick(el))) return false;
-    if (hideAi && AI_RE.test(title)) return false;
+    if (hiddenByRule(title, hideAi)) return false;
     const rule = TABLE_FILTERS[t];
     if (!rule) return true;
     const ok = countDigits(el.querySelector('.ok_num')?.textContent || '');
@@ -2502,11 +2513,27 @@
   // 특정 검색에서 제목에 'ai'가 든 글을 아예 숨김(흐리게가 아니라 제외). 대상: 대기자료 'ㅎㅂ' 검색.
   //   검색어는 EUC-KR 인코딩 값으로 비교(주소의 sk 값 그대로). 다른 검색어 추가 시 여기에.
   const HIDE_AI_SEARCHES = [{ table: 'pdswait', sk: '%A4%BE%A4%B2' }]; // ㅎㅂ
+  // 검색어별 '이 목록에 속하지 않는 제목' — 예: 'ㅇㅎㅂ'은 ㅇㅎ로만 추적(ㅎㅂ 목록·새 글·이전/다음글에서 제외)
+  const KW_EXCLUDE = { 'ㅎㅂ': 'ㅇㅎㅂ' };
+  // 반환: false(숨김 없음) | true(ai 숨김) | { ai, kw, ex }(ai 숨김 여부 + 제외 표기). 이어 읽기 목록에 저장되므로 문자열만 사용.
   function hideAiFor(url) {
     const u = String(url || '');
     const t = (u.match(/[?&]table=([^&#]*)/) || [])[1];
-    const sk = ((u.match(/[?&]sk=([^&#]*)/) || [])[1] || '').toUpperCase();
-    return HIDE_AI_SEARCHES.some((h) => h.table === t && h.sk.toUpperCase() === normSk(sk));
+    const rawSk = (u.match(/[?&]sk=([^&#]*)/) || [])[1] || '';
+    const sk = normSk(rawSk.toUpperCase());
+    const ai = HIDE_AI_SEARCHES.some((h) => h.table === t && h.sk.toUpperCase() === sk);
+    const kw = rawSk ? kwFromSk(rawSk) : '';
+    const ex = KW_EXCLUDE[kw];
+    if (!ex) return ai;
+    return { ai, kw, ex };
+  }
+  // 위 hideAiFor 값으로 이 제목을 숨길지
+  function hiddenByRule(title, hideAi) {
+    if (!hideAi) return false;
+    if (hideAi === true) return AI_RE.test(title);
+    if (hideAi.ai && AI_RE.test(title)) return true;
+    if (hideAi.ex && !title.split(hideAi.ex).join('').includes(hideAi.kw)) return true; // 제외 표기를 빼면 검색어가 없음
+    return false;
   }
   const HIDE_AI_HERE = isList && hideAiFor(location.href);
   // 'ai'가 독립된 표기일 때만(AI), .ai, ai그림 등). mail·daily처럼 영어 단어 속 ai는 제외.
@@ -2515,7 +2542,7 @@
   function classifyFilter(el, okEl) {
     const ok = countDigits(okEl.textContent);
     const title = el.querySelector('.link_hover')?.textContent || '';
-    if (HIDE_AI_HERE && hasAi(title)) return; // uw-ok 미부여 → 숨김
+    if (hiddenByRule(title, HIDE_AI_HERE)) return; // uw-ok 미부여 → 숨김(ai 제목·ㅎㅂ 목록의 ㅇㅎㅂ)
     const matchedExempt = filterRule.exemptKeywords.some(k => title.includes(k));
     if (matchedExempt || ok > filterRule.threshold) el.classList.add('uw-ok');
     if (matchedExempt && hasAi(title)) el.classList.add('uw-ai-dim');
@@ -2597,7 +2624,7 @@
   // hideAi: 이 목록이 'ai 제목 숨김' 검색인지(현재 페이지·불러온 페이지 모두 목록 주소 기준으로 판단)
   function rowPasses(el, hideAi = false) {
     if (el.classList.contains('uw-blocked') || isBlockedRow(el)) return false;
-    if (hideAi && hasAi(rowTitle(el))) return false;
+    if (hiddenByRule(rowTitle(el), hideAi)) return false;
     if (!filterRule) return true;
     if (el.classList.contains('uw-ok')) return true;
     if (el.dataset.uwfiltered === '1') return false;
