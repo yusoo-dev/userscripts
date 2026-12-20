@@ -3459,10 +3459,12 @@
       if (e.touches.length !== 1 || !atBottom() || hasNextPost()) return;
       if (e.target instanceof Element && (e.target.closest('uw-mini, uw-debug') || e.target instanceof HTMLVideoElement)) return;
       armed = true; startY = e.touches[0].clientY; ratio = 0;
+      listenMove(true);
       document.documentElement.style.setProperty('overscroll-behavior-y', 'none', 'important'); // 바닥 바운스·당김 효과 끔
     }, { capture: true, passive: true });
     // 당기는 동안은 페이지 스크롤·브라우저 바운스를 막음(non-passive). 처음 위치보다 아래로 내리면 해제 → 평소 스크롤.
-    window.addEventListener('touchmove', (e) => {
+    //  평소 스크롤 성능을 위해 바닥에서 시작한 터치 동안에만 등록했다가 끝나면 뗌.
+    const onMove = (e) => {
       if (reloading) { if (e.cancelable) e.preventDefault(); return; }
       if (!armed) return;
       const raw = startY - e.touches[0].clientY; // 위로 끌수록 +
@@ -3471,9 +3473,11 @@
       const pull = Math.max(0, raw) * PULL_DAMP;
       ratio = Math.min(1, pull / PULL_TRAVEL);
       if (ratio > 0.02) paint(ratio, false); else hide();
-    }, { capture: true, passive: false });
+    };
+    const listenMove = (on) => (on ? window.addEventListener : window.removeEventListener).call(window, 'touchmove', onMove, { capture: true, passive: false });
     const end = () => {
       document.documentElement.style.removeProperty('overscroll-behavior-y');
+      if (!reloading) listenMove(false);
       if (!armed || reloading) return;
       armed = false;
       if (ratio >= 1) {
@@ -3488,7 +3492,7 @@
       hide();
     };
     window.addEventListener('touchend', end, { capture: true, passive: true });
-    window.addEventListener('touchcancel', () => { armed = false; hide(); }, { capture: true, passive: true });
+    window.addEventListener('touchcancel', () => { armed = false; listenMove(false); document.documentElement.style.removeProperty('overscroll-behavior-y'); hide(); }, { capture: true, passive: true });
   }
 
   injectStyles();
