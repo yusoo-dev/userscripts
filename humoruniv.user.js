@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.33
+// @version      1.48.34
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.33';
+  const SCRIPT_VERSION = '1.48.34';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3408,7 +3408,7 @@
   const PULL_TRAVEL = 72;      // 아이콘이 끝까지 올라오는 데 필요한 끌기 거리(감쇠 적용 후, px)
   const PULL_DAMP = 0.55;      // 손가락 이동 대비 아이콘 이동 비율(살짝 무겁게)
   const PULL_ICON = 40;        // 아이콘 지름
-  const PULL_REST = 28;        // 끝까지 올라왔을 때 화면 아래에서 떨어진 거리
+  const PULL_REST = 110;       // 끝까지 올라왔을 때 화면 아래에서 떨어진 거리
   function hasNextPost() {
     return [...document.querySelectorAll('li.next_prev_li')].some((li) => {
       if (li.style.display === 'none' || li.offsetParent === null) return false;
@@ -3476,8 +3476,11 @@
         pulled = true;
       }
       if (e.cancelable) e.preventDefault();
-      const pull = Math.max(0, raw) * PULL_DAMP;
-      ratio = Math.min(1, pull / PULL_TRAVEL);
+      // 끝까지 올라온 뒤 더 끌어올린 만큼은 버림 → 손가락을 내리기 시작하면 그 자리에서 바로 아이콘도 내려감
+      const maxRaw = PULL_TRAVEL / PULL_DAMP;
+      if (raw > maxRaw) startY -= raw - maxRaw;
+      const pull = Math.min(Math.max(0, startY - e.touches[0].clientY), maxRaw) * PULL_DAMP;
+      ratio = pull >= PULL_TRAVEL - 0.5 ? 1 : Math.min(1, pull / PULL_TRAVEL); // 끝 판정에 부동소수 오차 여유
       if (ratio > 0.02) paint(ratio, false); else hide();
     };
     window.addEventListener('touchmove', onMove, { capture: true, passive: false });
