@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.34
+// @version      1.48.35
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.34';
+  const SCRIPT_VERSION = '1.48.35';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3440,11 +3440,13 @@
       ensureIcon();
       const y = (1 - r) * hiddenY;
       css(icon, {
-        transition: animate ? 'transform .22s ease-out' : 'none',
+        transition: animate ? 'transform .26s ease-out' : 'transform .08s linear',
         transform: `translateY(${y}px) scale(${r >= 1 ? 1.08 : 1})`,
         color: r >= 1 ? '#7CFC9A' : '#bbb',
       });
-      svg.style.setProperty('transform', `rotate(${r * 300}deg)`, 'important');
+      // 회전은 천천히(끝까지 당겨도 반 바퀴) + 짧은 보간으로 손가락 떨림에도 부드럽게
+      svg.style.setProperty('transition', 'transform .18s ease-out, opacity .18s ease-out', 'important');
+      svg.style.setProperty('transform', `rotate(${r * 180}deg)`, 'important');
       svg.style.setProperty('opacity', String(0.35 + r * 0.65), 'important');
     };
     const hide = () => {
@@ -3493,8 +3495,8 @@
       if (ratio >= 1) {
         reloading = true;
         paint(1, false);
-        svg.style.setProperty('transition', 'transform .6s linear', 'important');
-        svg.style.setProperty('transform', 'rotate(660deg)', 'important'); // 새로고침 중 회전
+        svg.style.setProperty('transition', 'transform 1s ease-in-out', 'important');
+        svg.style.setProperty('transform', 'rotate(540deg)', 'important'); // 새로고침 중 한 바퀴 천천히
         dlog('맨 아래에서 당겨 새로고침');
         setTimeout(() => location.reload(), 120);
         return;
