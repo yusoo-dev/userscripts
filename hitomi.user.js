@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [HITOMI]
 // @namespace    user-js-css
-// @version      7.55
+// @version      7.56
 // @updateURL    https://raw.githubusercontent.com/yusoo-dev/userscripts/main/hitomi.user.js
 // @downloadURL  https://raw.githubusercontent.com/yusoo-dev/userscripts/main/hitomi.user.js
 // @homepageURL  https://github.com/yusoo-dev/userscripts
@@ -26,7 +26,7 @@ if (window === top) {
 	document.documentElement.setAttribute('data-hh-running', '1');
 }
 // 현재 버전 (헤더 @version 과 같게 유지) — 좌측 상단에 작게 표시
-const HH_VERSION = '7.55';
+const HH_VERSION = '7.56';
 
 // 탭 닫기: 로더로 실행되면 로더가 넘긴 함수(@grant window.close 권한) 사용
 const hhCloseTab = typeof __hhCloseTab === 'function' ? __hhCloseTab : () => window.close();
@@ -733,6 +733,7 @@ function hitomiPrefetch(domain) {
 	}
 	async function putImage(hash, blob) {
 		if (!blob || !blob.size) return;
+		if (blob.type && !/^(image\/|application\/octet-stream)/.test(blob.type)) return; // 오류 페이지 등이 캐시에 남는 것 방지
 		try {
 			imgCache = imgCache || (await caches.open(IMG_CACHE));
 			await imgCache.put(imgKey(hash), new Response(blob, { headers: { 'Content-Type': blob.type || 'image/avif' } }));
@@ -832,6 +833,123 @@ function hitomiPrefetch(domain) {
 		[i, i + 1].forEach((k) => galleryinfo.files[k] && storeImage(galleryinfo.files[k]));
 	}
 
+	// === 엑박(이미지 로드 실패) 재시도: 장당 최대 3회 ===
+	//  1회: 같은 이미지 다시 요청 (일시적인 서버 오류)
+	//  2회: gg.js(이미지 주소 규칙)를 새로 받아 주소를 다시 계산 (탭을 오래 열어 둬 주소가 만료된 경우)
+	//  3회: AVIF 대신 WebP 로 요청 (AVIF 파일만 문제인 경우)
+	//  - 디스크 캐시의 이미지가 깨진 경우: 캐시에서 지우고 원래 주소로 다시 받음
+	//  - 스크립트가 늦게 실행돼 error 이벤트를 놓친 엑박도 찾아서 재시도 (sweepBroken)
+	const RETRY_DELAYS = [500, 1500, 4000];
+	const MAX_IMG_RETRY = RETRY_DELAYS.length;
+	const READER_IMG = '#comicImages img, #mobileImages img, #preload img, #postload img';
+	const retryState = new WeakMap(); // img -> { n: 시도 횟수, timer }
+	const isBroken = (img) => img.complete && !img.naturalWidth && !!(img.currentSrc || img.getAttribute('src'));
+
+	let ggRefresh = null;
+	let ggRefreshedAt = 0;
+	function refreshGg() {
+		if (ggRefresh) return ggRefresh;
+		if (Date.now() - ggRefreshedAt < 10000) return Promise.resolve(); // 여러 장이 동시에 실패해도 1번만
+		ggRefresh = new Promise((resolve) => {
+			const el = document.createElement('script');
+			const done = () => {
+				el.remove();
+				ggRefreshedAt = Date.now();
+				ggRefresh = null;
+				resolve();
+			};
+			el.onload = done;
+			el.onerror = done;
+			setTimeout(done, 5000);
+			el.src = `https://ltn.${domain}/gg.js?_=${Date.now()}`;
+			document.head.appendChild(el);
+		});
+		return ggRefresh;
+	}
+
+	// 실패한 <img> 가 몇 번째 파일인지 (주소의 해시 또는 캐시 blob 주소로 찾음)
+	function fileOfImage(img) {
+		const urls = [img.currentSrc, img.src, ...[...(img.closest('picture')?.querySelectorAll('source') || [])].map((x) => x.srcset)];
+		for (const u of urls) {
+			if (!u) continue;
+			let hash = u.match(/\/([0-9a-f]{64})\./)?.[1];
+			if (!hash && u.startsWith('blob:')) hash = [...blobMap].find(([, b]) => b === u)?.[0];
+			const file = hash && window.galleryinfo?.files?.find((f) => f.hash === hash);
+			if (file) return file;
+		}
+		return null;
+	}
+	async function dropCachedImage(hash) {
+		const blobUrl = blobMap.get(hash);
+		if (!blobUrl) return;
+		blobMap.delete(hash);
+		URL.revokeObjectURL(blobUrl);
+		console.warn('[HH 캐시] 깨진 이미지 삭제:', hash.slice(0, 8));
+		try {
+			await (await caches.open(IMG_CACHE)).delete(imgKey(hash));
+			const idx = readIndex();
+			const e = idx[String(galleryinfo.id)];
+			if (e?.h?.includes(hash)) {
+				e.b = Math.round((e.b || 0) * (1 - 1 / e.h.length));
+				e.h = e.h.filter((h) => h !== hash);
+				writeIndex(idx);
+			}
+		} catch {}
+	}
+	function siteUrl(file, type) {
+		try {
+			const fn = origUrlFn || window.url_from_url_from_hash;
+			return typeof fn === 'function' ? fn(galleryinfo.id, file, type) : null;
+		} catch {
+			return null;
+		}
+	}
+	const withRetry = (url, n) => {
+		const clean = url.replace(/[?&]_r=\d+$/, '');
+		return `${clean}${clean.includes('?') ? '&' : '?'}_r=${n}`; // 실패 응답이 캐시된 경우 우회
+	};
+
+	async function reloadImage(img, n) {
+		const file = fileOfImage(img);
+		if (file) await dropCachedImage(file.hash);
+		if (n >= 2) await refreshGg();
+		if (!img.isConnected || !isBroken(img)) return; // 그새 페이지를 넘겼거나 떴음
+		const sources = [...(img.closest('picture')?.querySelectorAll('source') || [])];
+		const webp = (file && siteUrl(file, 'webp')) || img.getAttribute('src');
+		console.info(`[Hitomi] 엑박 재시도 ${n}/${MAX_IMG_RETRY}`, file?.name || webp);
+		if (n >= MAX_IMG_RETRY && file && webp) sources.forEach((x) => x.remove());
+		else {
+			sources.forEach((x) => {
+				const u = (file && siteUrl(file, 'avif')) || x.getAttribute('srcset');
+				if (u) x.srcset = withRetry(u, n);
+			});
+		}
+		if (webp && !webp.startsWith('blob:')) img.src = withRetry(webp, n);
+	}
+	function retryImage(img) {
+		const st = retryState.get(img) || { n: 0, timer: null };
+		if (st.timer) return; // 이미 예약됨
+		if (st.n >= MAX_IMG_RETRY) {
+			console.warn(`[Hitomi] ${MAX_IMG_RETRY}회 재시도 실패`, img.currentSrc || img.src);
+			return;
+		}
+		st.timer = setTimeout(() => {
+			st.timer = null;
+			if (!img.isConnected || !isBroken(img)) return;
+			st.n++;
+			reloadImage(img, st.n);
+		}, RETRY_DELAYS[st.n]);
+		retryState.set(img, st);
+	}
+	const sweepBroken = () =>
+		document.querySelectorAll(READER_IMG).forEach((img) => isBroken(img) && !retryState.has(img) && retryImage(img));
+	// error/load 는 버블링되지 않으므로 capture 로 감시
+	document.addEventListener('error', (e) => e.target instanceof HTMLImageElement && e.target.matches(READER_IMG) && retryImage(e.target), true);
+	document.addEventListener('load', (e) => e.target instanceof HTMLImageElement && retryState.delete(e.target), true);
+	sweepBroken();
+	document.addEventListener('DOMContentLoaded', sweepBroken);
+	window.addEventListener('load', sweepBroken);
+
 	// 이 탭이 지금 쓸 수 있는 미리 받기 예산
 	//  ahead/behind: 받을 범위, high: 높은 우선순위 장수, inflight: 동시 요청 상한(Infinity = 제한 없음)
 	function budget() {
@@ -882,7 +1000,7 @@ function hitomiPrefetch(domain) {
 		const loaded = new Set(
 			performance
 				.getEntriesByType('resource')
-				.map((e) => e.name)
+				.map((e) => e.name.replace(/[?&]_r=\d+$/, '')) // 엑박 재시도로 붙은 값 제외
 				.filter((n) => n.includes(domain))
 		);
 		if (!loaded.size) return false; // 아직 현재 페이지 이미지가 안 뜸 → 나중에 재시도
@@ -942,7 +1060,7 @@ function hitomiPrefetch(domain) {
 			const url = urlFor(files[i]);
 			if (!url) return;
 
-			if ((failCount.get(url) || 0) > 2) return; // 계속 실패하는 장은 사이트 기본 로딩에 맡김
+			if ((failCount.get(url) || 0) > MAX_IMG_RETRY) return; // 계속 실패하는 장은 사이트 기본 로딩에 맡김
 			const hit = cache.get(url);
 			if (hit) {
 				// 빠르게 넘기는 중 바로 다음 장이 low로 대기 중이면 승격
@@ -973,7 +1091,7 @@ function hitomiPrefetch(domain) {
 			// 숨김 탭은 decode() 가 보일 때까지 미뤄질 수 있음 → 다운로드 완료(load)로도 완료 처리해 다음 장으로 진행
 			entry.img.addEventListener('load', markReady, { once: true });
 			if (entry.img.decode) entry.img.decode().then(markReady, () => {});
-			// 실패: 슬롯을 비우고 잠시 뒤 재시도 (장당 최대 2번)
+			// 실패: 슬롯을 비우고 잠시 뒤 재시도 (장당 최대 3번)
 			entry.img.addEventListener(
 				'error',
 				() => {
@@ -981,7 +1099,7 @@ function hitomiPrefetch(domain) {
 					cache.delete(url);
 					const n = (failCount.get(url) || 0) + 1;
 					failCount.set(url, n);
-					if (n <= 2) setTimeout(schedule, 3000);
+					if (n <= MAX_IMG_RETRY) setTimeout(schedule, 3000);
 				},
 				{ once: true }
 			);
@@ -1056,10 +1174,12 @@ function hitomiPrefetch(domain) {
 }
 
 // =====================================================================
-// === 이미지 로드 실패(엑박) 자동 재요청 (목록 썸네일 + 리더) ===
+// === 이미지 로드 실패(엑박) 자동 재요청 (목록 썸네일) ===
 // =====================================================================
 // error 이벤트는 버블링되지 않으므로 capture 단계에서 문서 전체를 감시
+// 리더는 hitomiPrefetch 안의 '엑박 재시도'가 담당 (주소 재계산·디스크 캐시 처리가 필요해서)
 (function setupImageRetry() {
+	if (isReader) return;
 	const MAX_RETRY = 4;
 	const DELAYS = [400, 1200, 3000, 6000]; // 점진적 백오프
 
@@ -1083,7 +1203,7 @@ function hitomiPrefetch(domain) {
 		(e) => {
 			const img = e.target;
 			if (!(img instanceof HTMLImageElement)) return;
-			if (!img.closest('.gallery-content, #comicImages, .dj-img-cont')) return;
+			if (!img.closest('.gallery-content, .dj-img-cont')) return;
 
 			const n = Number(img.dataset.hhRetry || 0);
 			if (n >= MAX_RETRY) return;
