@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.38
+// @version      1.48.39
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.38';
+  const SCRIPT_VERSION = '1.48.39';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3400,139 +3400,7 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go, { once: true }); else go();
   }
 
-  /* ── 맨 아래에서 더 당기면 새로고침(글 화면, ▲ 다음글이 없을 때) ──
-   *  브라우저의 '맨 위에서 당겨 새로고침'을 아래쪽으로 뒤집은 모양:
-   *  - 바닥에서 위로 끄는 만큼 동그란 새로고침 아이콘이 아래에서 위로 올라오며 회전
-   *  - 다시 내리면 아이콘도 따라 내려가 사라짐
-   *  - 아이콘이 끝까지 올라온(초록) 상태에서 손을 떼야만 새로고침 */
-  const PULL_ICON = 40;        // 아이콘 지름
-  const PULL_REST = 110;       // 끝까지 올라왔을 때 화면 아래에서 떨어진 거리
-  // 아이콘이 손가락과 1:1로 움직이도록: 끌기 거리 = 아이콘이 화면 밖에서 끝 위치까지 올라오는 거리
-  const PULL_TRAVEL = PULL_ICON + PULL_REST + 8;
-  const PULL_DAMP = 1;
-  function hasNextPost() {
-    return [...document.querySelectorAll('li.next_prev_li')].some((li) => {
-      if (li.style.display === 'none' || li.offsetParent === null) return false;
-      if (!/다음글/.test(li.querySelector('.btn')?.textContent || '')) return false;
-      const href = li.querySelector('a')?.getAttribute('href') || '';
-      return href && href !== '#' && !/^javascript/i.test(href);
-    });
-  }
-  function initPullReload() {
-    if (!isRead) return;
-    let startH = 0;
-    let startY = 0, armed = false, pulled = false, ratio = 0, icon = null, svg = null, reloading = false;
-    const atBottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
-    const hiddenY = PULL_ICON + PULL_REST + 8; // 화면 밖(아래)
-    // 반투명 유리 느낌 원 + 당긴 만큼 그려지는 진행 링 + 화살표. 전체 투명도도 당긴 정도에 따라 서서히.
-    const RING_LEN = 2 * Math.PI * 9; // r=9 원 둘레
-    let ring = null, arrow = null;
-    const ensureIcon = () => {
-      if (icon) return;
-      icon = el('uw-pull', {
-        display: 'flex', 'align-items': 'center', 'justify-content': 'center',
-        position: 'fixed', left: '50%', bottom: `${PULL_REST}px`, width: `${PULL_ICON}px`, height: `${PULL_ICON}px`,
-        'margin-left': `${-PULL_ICON / 2}px`, 'border-radius': '50%',
-        background: 'rgba(38,38,40,.72)', '-webkit-backdrop-filter': 'blur(10px) saturate(140%)', 'backdrop-filter': 'blur(10px) saturate(140%)',
-        border: '1px solid rgba(255,255,255,.08)',
-        'box-shadow': '0 6px 18px rgba(0,0,0,.35)', 'z-index': '2147483646', 'pointer-events': 'none',
-        transform: `translateY(${hiddenY}px)`, opacity: '0', 'will-change': 'transform, opacity',
-      });
-      icon.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke-linecap="round" stroke-linejoin="round" style="display:block">'
-        + '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".14" stroke-width="2"/>'
-        + `<circle class="uw-ring" cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2" stroke-dasharray="${RING_LEN}" stroke-dashoffset="${RING_LEN}" transform="rotate(-90 12 12)"/>`
-        + '<path class="uw-arrow" d="M12 7.5v6.5m-3-3 3 3 3-3" stroke="currentColor" stroke-width="2.2"/></svg>';
-      svg = icon.firstChild;
-      ring = svg.querySelector('.uw-ring');
-      arrow = svg.querySelector('.uw-arrow');
-      document.body.appendChild(icon);
-    };
-    const ease = (t) => 1 - Math.pow(1 - t, 2); // 처음엔 빠르게 나타나고 끝에서 부드럽게
-    const paint = (r, animate) => {
-      ensureIcon();
-      const y = (1 - r) * hiddenY;
-      const full = r >= 1;
-      const tr = animate ? 'transform .28s cubic-bezier(.2,.8,.2,1), opacity .28s ease, box-shadow .2s ease, color .2s ease' : 'box-shadow .2s ease, color .2s ease';
-      css(icon, {
-        transition: tr,
-        transform: `translateY(${y}px) scale(${full ? 1.06 : 0.9 + r * 0.1})`,
-        opacity: String(ease(r)),
-        color: full ? '#8ef0a6' : '#d0d0d0',
-        'box-shadow': full ? '0 6px 18px rgba(0,0,0,.35), 0 0 0 5px rgba(142,240,166,.14)' : '0 6px 18px rgba(0,0,0,.35)',
-      });
-      // 진행 링: 당긴 만큼 그려짐 / 화살표: 끝에 가까울수록 또렷 / 전체는 천천히 반 바퀴
-      ring.setAttribute('stroke-dashoffset', String(RING_LEN * (1 - r)));
-      arrow.setAttribute('stroke-opacity', String(0.25 + 0.75 * r));
-      svg.style.setProperty('transition', animate ? 'transform .28s ease-out' : 'none', 'important');
-      svg.style.setProperty('transform', `rotate(${r * 180}deg)`, 'important');
-    };
-    const hide = () => {
-      if (!icon) return;
-      const node = icon;
-      paint(0, true);
-      setTimeout(() => { if (icon === node && !armed) { node.remove(); icon = null; svg = null; ring = null; arrow = null; } }, 300);
-    };
-    window.addEventListener('touchstart', (e) => {
-      if (reloading) return;
-      armed = false;
-      if (e.touches.length !== 1 || !atBottom() || hasNextPost()) return;
-      if (e.target instanceof Element && (e.target.closest('uw-mini, uw-debug') || e.target instanceof HTMLVideoElement)) return;
-      armed = true; pulled = false; startY = e.touches[0].clientY; ratio = 0;
-      startH = document.documentElement.scrollHeight;
-      listenMove(true);
-      document.documentElement.style.setProperty('overscroll-behavior-y', 'none', 'important'); // 바닥 바운스·당김 효과 끔
-    }, { capture: true, passive: true });
-    // 당기는 동안은 페이지 스크롤·브라우저 바운스를 막음(non-passive). 처음 위치보다 아래로 내리면 해제 → 평소 스크롤.
-    //  터치 도중에 등록하면 브라우저가 이미 스크롤로 처리해 막을 수 없음 → 글 화면에서는 처음부터 등록.
-    //  (바닥에서 시작한 터치가 아니면 즉시 반환하므로 평소 스크롤 부담은 거의 없음)
-    const onMove = (e) => {
-      if (!armed) return; // (새로고침 대기 중이어도 이번 터치가 당기기가 아니면 절대 막지 않음)
-      if (reloading) { if (e.cancelable) e.preventDefault(); return; }
-      // 터치 도중 글이 길어졌으면(이미지·댓글 로딩) 더 이상 바닥이 아님 → 즉시 해제하고 평소 스크롤
-      if (document.documentElement.scrollHeight > startH + 4 || !atBottom()) { armed = false; hide(); return; }
-      const raw = startY - e.touches[0].clientY; // 위로 끌수록 +
-      // 처음 움직임이 아래쪽(위로 스크롤하려는 것)이면 손 뗌 → 평소 스크롤. 한 번이라도 당겼으면 손 뗄 때까지 스크롤 잠금.
-      if (!pulled) {
-        if (raw < -6) { armed = false; return; }
-        if (raw <= 0) return;
-        pulled = true;
-      }
-      if (e.cancelable) e.preventDefault();
-      // 끝까지 올라온 뒤 더 끌어올린 만큼은 버림 → 손가락을 내리기 시작하면 그 자리에서 바로 아이콘도 내려감
-      const maxRaw = PULL_TRAVEL / PULL_DAMP;
-      if (raw > maxRaw) startY -= raw - maxRaw;
-      const pull = Math.min(Math.max(0, startY - e.touches[0].clientY), maxRaw) * PULL_DAMP;
-      ratio = pull >= PULL_TRAVEL - 0.5 ? 1 : Math.min(1, pull / PULL_TRAVEL); // 끝 판정에 부동소수 오차 여유
-      if (ratio > 0.02) paint(ratio, false); else hide();
-    };
-    window.addEventListener('touchmove', onMove, { capture: true, passive: false });
-    const listenMove = () => {};
-    const end = () => {
-      document.documentElement.style.removeProperty('overscroll-behavior-y');
-      if (!reloading) listenMove(false);
-      if (!armed || reloading) return;
-      armed = false;
-      if (ratio >= 1) {
-        reloading = true;
-        paint(1, false);
-        svg.style.setProperty('transition', 'transform 1s ease-in-out', 'important');
-        svg.style.setProperty('transform', 'rotate(540deg)', 'important'); // 새로고침 중 한 바퀴 천천히
-        arrow.setAttribute('stroke-opacity', '0'); // 새로고침 중엔 링만 돌게
-        dlog('맨 아래에서 당겨 새로고침');
-        setTimeout(() => location.reload(), 120);
-        // 새로고침이 안 됐을 때(뒤로가기 캐시 복원 등) 잠금이 남지 않게 3초 뒤 해제
-        setTimeout(() => { reloading = false; armed = false; hide(); }, 3000);
-        return;
-      }
-      hide();
-    };
-    window.addEventListener('touchend', end, { capture: true, passive: true });
-    window.addEventListener('pageshow', (e) => { if (e.persisted) { reloading = false; armed = false; hide(); document.documentElement.style.removeProperty('overscroll-behavior-y'); } });
-    window.addEventListener('touchcancel', () => { armed = false; listenMove(false); document.documentElement.style.removeProperty('overscroll-behavior-y'); hide(); }, { capture: true, passive: true });
-  }
-
   injectStyles();
-  initPullReload();
   initAutoLogin();
   initAutoRecommend();
   initSinglePlayback(); // 자동재생보다 먼저 등록해야 초기 중복 재생을 잡음
