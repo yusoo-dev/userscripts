@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.40
+// @version      1.48.41
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.40';
+  const SCRIPT_VERSION = '1.48.41';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -3313,13 +3313,13 @@
     obs.observe(document.body, OBS_CONFIG);
   }
 
-  /* ── 자동 추천: 글을 열면 2초 뒤 사이트의 추천(recomm_ok) 실행 ──
+  /* ── 자동 추천: 글 내용이 준비되면 바로 사이트의 추천(recomm_ok) 실행 ──
+   *  - 이미지·영상 로딩(load)은 기다리지 않음. 아직 준비가 안 됐으면 load 때 한 번 더 시도
    *  - 로그인 상태('로그아웃' 글자)이고 추천 함수가 있을 때만
    *  - 이미 자동 추천한 글은 다시 안 누름(이 기기 기록)
    *  - 사이트가 띄우는 확인창(confirm)은 '예', 알림창(alert: 추천되었습니다/이미 추천 등)은 숨김 → #log에 기록
    */
   const AUTO_RECOMMEND = true;
-  const AUTO_RECOMMEND_DELAY_MS = 2000;
   function initAutoRecommend() {
     if (!AUTO_RECOMMEND || !isRead || !table) return;
     const num = params.get('number');
@@ -3327,9 +3327,12 @@
     const key = `uw-voted:${table}`;
     const voted = new Set(store2.get(key) || []);
     if (voted.has(num)) { dlog('자동 추천: 이미 추천한 글이라 건너뜀'); return; }
-    const run = () => {
-      if (typeof window.recomm_ok !== 'function') { dlog('자동 추천: 이 페이지엔 추천 버튼이 없음'); return; }
-      if (!/로그아웃/.test(document.body?.textContent || '')) { dlog('자동 추천: 로그인이 안 돼 있어 건너뜀'); return; }
+    let done = false;
+    const run = (last) => {
+      if (done) return;
+      if (typeof window.recomm_ok !== 'function') { if (last) dlog('자동 추천: 이 페이지엔 추천 버튼이 없음'); return; }
+      if (!/로그아웃/.test(document.body?.textContent || '')) { if (last) dlog('자동 추천: 로그인이 안 돼 있어 건너뜀'); return; }
+      done = true;
       const origAlert = window.alert, origConfirm = window.confirm;
       window.alert = (m) => dlog(`자동 추천 → 사이트 응답: ${m}`);
       window.confirm = (m) => { dlog(`자동추천 확인: ${m} → 예`, true); return true; };
@@ -3339,8 +3342,11 @@
       voted.add(num);
       store2.set(key, [...voted].slice(-3000));
     };
-    const go = () => setTimeout(run, AUTO_RECOMMEND_DELAY_MS);
-    if (document.readyState === 'complete') go(); else window.addEventListener('load', go, { once: true });
+    if (document.readyState === 'complete') { run(true); return; }
+    // setTimeout 0: 사이트의 DOMContentLoaded 처리가 끝난 직후
+    const early = () => setTimeout(run, 0, false);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', early, { once: true }); else early();
+    window.addEventListener('load', () => setTimeout(run, 0, true), { once: true });
   }
 
   /* ── 자동 로그인 ──
