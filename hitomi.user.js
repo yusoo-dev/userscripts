@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [HITOMI]
 // @namespace    user-js-css
-// @version      7.56
+// @version      7.57
 // @updateURL    https://raw.githubusercontent.com/yusoo-dev/userscripts/main/hitomi.user.js
 // @downloadURL  https://raw.githubusercontent.com/yusoo-dev/userscripts/main/hitomi.user.js
 // @homepageURL  https://github.com/yusoo-dev/userscripts
@@ -26,7 +26,7 @@ if (window === top) {
 	document.documentElement.setAttribute('data-hh-running', '1');
 }
 // 현재 버전 (헤더 @version 과 같게 유지) — 좌측 상단에 작게 표시
-const HH_VERSION = '7.56';
+const HH_VERSION = '7.57';
 
 // 탭 닫기: 로더로 실행되면 로더가 넘긴 함수(@grant window.close 권한) 사용
 const hhCloseTab = typeof __hhCloseTab === 'function' ? __hhCloseTab : () => window.close();
@@ -839,8 +839,8 @@ function hitomiPrefetch(domain) {
 	//  3회: AVIF 대신 WebP 로 요청 (AVIF 파일만 문제인 경우)
 	//  - 디스크 캐시의 이미지가 깨진 경우: 캐시에서 지우고 원래 주소로 다시 받음
 	//  - 스크립트가 늦게 실행돼 error 이벤트를 놓친 엑박도 찾아서 재시도 (sweepBroken)
-	const RETRY_DELAYS = [500, 1500, 4000];
-	const MAX_IMG_RETRY = RETRY_DELAYS.length;
+	const RETRY_DELAY = 500; // 실패할 때마다 일정하게 0.5초 뒤 재시도
+	const MAX_IMG_RETRY = 3;
 	const READER_IMG = '#comicImages img, #mobileImages img, #preload img, #postload img';
 	const retryState = new WeakMap(); // img -> { n: 시도 횟수, timer }
 	const isBroken = (img) => img.complete && !img.naturalWidth && !!(img.currentSrc || img.getAttribute('src'));
@@ -938,7 +938,7 @@ function hitomiPrefetch(domain) {
 			if (!img.isConnected || !isBroken(img)) return;
 			st.n++;
 			reloadImage(img, st.n);
-		}, RETRY_DELAYS[st.n]);
+		}, RETRY_DELAY);
 		retryState.set(img, st);
 	}
 	const sweepBroken = () =>
@@ -1099,7 +1099,7 @@ function hitomiPrefetch(domain) {
 					cache.delete(url);
 					const n = (failCount.get(url) || 0) + 1;
 					failCount.set(url, n);
-					if (n <= MAX_IMG_RETRY) setTimeout(schedule, 3000);
+					if (n <= MAX_IMG_RETRY) setTimeout(schedule, RETRY_DELAY);
 				},
 				{ once: true }
 			);
