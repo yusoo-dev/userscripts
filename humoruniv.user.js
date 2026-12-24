@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         웃대
 // @namespace    https://greasyfork.org/users/your-username
-// @version      1.48.39
+// @version      1.48.40
 // @description  레이아웃 정리, 더보기 자동 클릭(최대 50p, 목록 페이지 전용), OK 수 기준 게시글 숨기기, ㅇㅎ/ㅎㅂ AI글 흐리게, 댓글 강조/0추천·0비추천 그룹 숨김, 답글 베스트 박스 숨김, 상세페이지 하단 목록 숨김, 상단 내비(게시판 이동·ㅇㅎ/ㅎㅂ·검색 팝업), 동영상 소리 자동 켜기·단일 재생·탭 재생/정지·길게 눌러 2배속·화면 노출 자동재생(MP4 썸네일 자동 펼침)·미니 컨트롤 바·같은 영상 재생 위치 동기화, 필터/검색 기준 이전글·다음글, 불필요 요소 숨김·header-bar 보정, 작성자 차단
 // @match        *://*/*
 // @grant        none
@@ -82,7 +82,7 @@
    * ────────────────────────────────────────────────────────── */
 
   // 상단 메뉴 오른쪽 끝에 버전 표시(자동 업데이트 확인용). 헤더 @version과 함께 올릴 것.
-  const SCRIPT_VERSION = '1.48.39';
+  const SCRIPT_VERSION = '1.48.40';
   const SHOW_VERSION = true; // 상단 오른쪽 끝 버전 표시
 
   const params = new URLSearchParams(location.search);
@@ -146,8 +146,8 @@
       /* 차단 선택 모드: 글 행 강조 */
       html.uw-picking .post_item { outline: 1px dashed rgba(255,90,90,.7) !important; outline-offset: -3px !important; }
 
-      /* ㅇㅎ/ㅎㅂ 글 중 제목에 'ai' 포함: 숨기지 않고 흐리게 */
-      .post_item.uw-ai-dim { opacity: 0.3 !important; }
+      /* ㅇㅎ/ㅎㅂ 글 중 제목에 'ai' 포함: 모든 목록에서 숨김 */
+      .post_item.uw-ai-hide { display: none !important; }
 
       /* 상세(read) 페이지: 하단 목록 네비/컨테이너/더보기 숨김 (목록 페이지엔 영향 없음) */
       html.uw-read #list_container_navi,
@@ -526,7 +526,7 @@
     const i = items.findIndex((x) => x.n === cur);
     if (i >= 0) {
       for (let j = i - 1; j >= 0; j--) { // ▲ 다음글(더 최신) 방향
-        if (items[j].tmp || blocked.has((items[j].nick || '').trim())) continue;
+        if (items[j].tmp || blocked.has((items[j].nick || '').trim()) || isAiKwTitle(items[j].title || '')) continue;
         location.href = items[j].href; return;
       }
     }
@@ -534,7 +534,7 @@
       .find((li) => (li.querySelector('.btn')?.textContent || '').includes('다음글'));
     const nextNick = nextLi ? rowNick(nextLi) : '';
     const href = nextLi?.querySelector('a')?.getAttribute('href');
-    if (href && href !== '#' && !/^javascript/i.test(href) && !blocked.has(nextNick)) { location.href = new URL(href, location.href).href; return; }
+    if (href && href !== '#' && !/^javascript/i.test(href) && !blocked.has(nextNick) && !isAiKwTitle(navLiTitle(nextLi))) { location.href = new URL(href, location.href).href; return; }
     location.href = ctx?.listUrl || `/board/list.html?table=${encodeURIComponent(table)}`;
   }
 
@@ -1123,8 +1123,15 @@
     try { last = localStorage.getItem(RECENT_KEY); } catch {}
     if (!last) return false;
     const doc = await fetchDoc(`/board/read.html?table=${RECENT_TABLE}&number=${encodeURIComponent(last)}`);
-    return [...doc.querySelectorAll('li.next_prev_li')]
-      .some((li) => (li.querySelector('.btn')?.textContent || '').includes('다음글'));
+    const next = [...doc.querySelectorAll('li.next_prev_li')]
+      .find((li) => (li.querySelector('.btn')?.textContent || '').includes('다음글'));
+    if (!next) return false;
+    if (!isAiKwTitle(navLiTitle(next))) return true;
+    // 바로 다음 글이 숨김 대상(ㅇㅎ·ㅎㅂ + ai)이면 → 그 뒤에 볼 글이 있는지 목록 1페이지로 확인
+    const list = await fetchDoc(`/board/list.html?table=${RECENT_TABLE}`);
+    const blocked = blockedNicksFor(RECENT_TABLE);
+    return [...list.querySelectorAll('.post_item')]
+      .some((el) => Number(postNum(el)) > Number(last) && rowVisibleFor(el, RECENT_TABLE, false, blocked));
   }
 
   /* 같은 게시판의 여러 목록(예: 대기자료의 ㅇㅎ·ㅎㅂ)을 일반 목록 한 번 훑기로 함께 확인.
@@ -1509,7 +1516,21 @@
     css(txt, debugDetail ? { font: '11px/1.45 monospace', 'word-break': 'break-all', color: '#9fdfa9' } : { font: '13px/1.6 -apple-system, sans-serif', 'word-break': 'keep-all', color: '#e6e6e6' });
   }
 
+  // 1회 정리: 예전 규칙으로 모인 번호엔 'ai' 글이 섞여 있을 수 있고 제목은 저장돼 있지 않음
+  //  → 빨간 점을 좌우하는 '마지막으로 읽은 글 이후' 번호만 버리고 새 규칙으로 다시 모음
+  function resetUnreadKnownOnce() {
+    if (store2.get('uw-mig:ai-hide')) return;
+    for (const { sk } of QUICK_SEARCH_KEYWORDS) {
+      const k = listKey(SEARCH_TABLE, sk);
+      const seen = Number(store2.get(`uw-seen:${k}`)) || 0;
+      store2.set(`uw-known:${k}`, (store2.get(`uw-known:${k}`) || []).filter((n) => Number(n) <= seen));
+      try { localStorage.removeItem(`uw-srch:${k}`); localStorage.removeItem(`uw-new:${k}`); } catch {}
+    }
+    store2.set('uw-mig:ai-hide', 1);
+  }
+
   function initNewMarks() {
+    resetUnreadKnownOnce();
     if (DEBUG_ON) { if (document.body) renderDebug(); else document.addEventListener('DOMContentLoaded', renderDebug, { once: true }); debugTimer = setInterval(renderDebug, 3000); }
     noteUserSearch();
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncFromSearchPage, { once: true });
@@ -2575,34 +2596,24 @@
   }
 
   // OK(추천) 수 기준 필터: 통과한 글에만 uw-ok 부여(스타일로 노출)
-  // 특정 검색에서 제목에 'ai'가 든 글을 아예 숨김(흐리게가 아니라 제외). 대상: 대기자료 'ㅎㅂ' 검색.
-  //   검색어는 EUC-KR 인코딩 값으로 비교(주소의 sk 값 그대로). 다른 검색어 추가 시 여기에.
-  const HIDE_AI_SEARCHES = [{ table: 'pdswait', sk: '%A4%BE%A4%B2' }]; // ㅎㅂ
+  // 제목에 ㅇㅎ·ㅎㅂ와 'ai'가 함께 있는 글은 게시판·검색과 무관하게 제외(목록·이전/다음글·빨간 점 모두).
+  //  'ai'는 독립된 표기일 때만(AI), .ai, ai그림 등). mail·daily처럼 영어 단어 속 ai는 해당 없음.
+  const isAiKwTitle = (title) => AI_RE.test(title) && QUICK_SEARCH_KEYWORDS.some((q) => title.includes(q.label));
   // 검색어별 '이 목록에 속하지 않는 제목' — 예: 'ㅇㅎㅂ'은 ㅇㅎ로만 추적(ㅎㅂ 목록·새 글·이전/다음글에서 제외)
   const KW_EXCLUDE = { 'ㅎㅂ': 'ㅇㅎㅂ' };
-  // 반환: false(숨김 없음) | true(ai 숨김) | { ai, kw, ex }(ai 숨김 여부 + 제외 표기). 이어 읽기 목록에 저장되므로 문자열만 사용.
+  // 반환: false(제외 표기 없음) | { kw, ex }. 이어 읽기 목록에 저장되므로 문자열만 사용.
   function hideAiFor(url) {
-    const u = String(url || '');
-    const t = (u.match(/[?&]table=([^&#]*)/) || [])[1];
-    const rawSk = (u.match(/[?&]sk=([^&#]*)/) || [])[1] || '';
-    const sk = normSk(rawSk.toUpperCase());
-    const ai = HIDE_AI_SEARCHES.some((h) => h.table === t && h.sk.toUpperCase() === sk);
+    const rawSk = (String(url || '').match(/[?&]sk=([^&#]*)/) || [])[1] || '';
     const kw = rawSk ? kwFromSk(rawSk) : '';
     const ex = KW_EXCLUDE[kw];
-    if (!ex) return ai;
-    return { ai, kw, ex };
+    return ex ? { kw, ex } : false;
   }
-  // 위 hideAiFor 값으로 이 제목을 숨길지
+  // 이 제목을 숨길지: ㅇㅎ·ㅎㅂ + ai(항상) 또는 위 hideAiFor의 제외 표기
   function hiddenByRule(title, hideAi) {
-    if (!hideAi) return false;
-    if (hideAi === true) return AI_RE.test(title);
-    if (hideAi.ai && AI_RE.test(title)) return true;
-    if (hideAi.ex && !title.split(hideAi.ex).join('').includes(hideAi.kw)) return true; // 제외 표기를 빼면 검색어가 없음
-    return false;
+    if (isAiKwTitle(title)) return true;
+    return !!hideAi?.ex && !title.split(hideAi.ex).join('').includes(hideAi.kw); // 제외 표기를 빼면 검색어가 없음
   }
   const HIDE_AI_HERE = isList && hideAiFor(location.href);
-  // 'ai'가 독립된 표기일 때만(AI), .ai, ai그림 등). mail·daily처럼 영어 단어 속 ai는 제외.
-  const hasAi = (title) => AI_RE.test(title);
 
   function classifyFilter(el, okEl) {
     const ok = countDigits(okEl.textContent);
@@ -2610,7 +2621,6 @@
     if (hiddenByRule(title, HIDE_AI_HERE)) return; // uw-ok 미부여 → 숨김(ai 제목·ㅎㅂ 목록의 ㅇㅎㅂ)
     const matchedExempt = filterRule.exemptKeywords.some(k => title.includes(k));
     if (matchedExempt || ok > filterRule.threshold) el.classList.add('uw-ok');
-    if (matchedExempt && hasAi(title)) el.classList.add('uw-ai-dim');
   }
 
   // 게시글 단일 패스: 신규 글 읽음 표시·카운트 + OK 필터 분류.
@@ -2621,6 +2631,7 @@
         el.dataset.uwseen = '1';
         seenTotal++;
         applyReadMark(el);
+        if (isAiKwTitle(rowTitle(el))) el.classList.add('uw-ai-hide');
       }
       if (filterRule && el.dataset.uwfiltered !== '1') {
         const okEl = el.querySelector('.ok_num');
@@ -2933,6 +2944,14 @@
   }
 
   // 이어 읽기 목록이 없을 때(사이트 기본 이전글·다음글): 차단한 사람 글이면 그 줄을 숨김
+  const navLiTitle = (li) => (li.querySelector('dd')?.textContent || '').trim();
+  const hasAiNativeNav = () => [...document.querySelectorAll('li.next_prev_li')].some((li) => isAiKwTitle(navLiTitle(li)));
+  // 사이트 기본 이전글·다음글 중 숨김 대상(ㅇㅎ·ㅎㅂ + ai)이면 아래쪽 줄과 제목 옆 ▲▼를 함께 숨김
+  function hideAiNativeNav() {
+    for (const li of [...document.querySelectorAll('li.next_prev_li')]) {
+      if (isAiKwTitle(navLiTitle(li))) renderNav((li.querySelector('.btn')?.textContent || '').includes('다음글'), null);
+    }
+  }
   function hideBlockedNativeNav() {
     const bl = blockedNicks();
     if (!bl.size) return;
@@ -2997,22 +3016,21 @@
       // 저장된 목록에 없는 글(다른 경로로 진입 등):
       //  - 필터가 있는 게시판(대자·얼인·패션): 게시판 목록을 직접 받아 필터 기준 순서를 새로 만듦
       //  - 필터 없는 게시판: 사이트 기본 동작 유지
-      if ((!filterRule && !viaJump) || !cur) { hideBlockedNativeNav(); return; }
+      //    (단, 이웃 글이 숨김 대상이면 그 글을 건너뛰도록 직접 만듦)
+      if ((!filterRule && !viaJump && !hasAiNativeNav()) || !cur) { hideBlockedNativeNav(); return; }
       renderNav(true, null); renderNav(false, null); // 만드는 동안 필터 안 된 사이트 링크 숨김
       const [jt, jsk] = viaJump ? jump.key.split('|') : [table, null];
       ctx = await buildBoardCtx(cur, jt, jsk || null, viaJump ? Number(jump.n) : null);
-      if (!ctx) { renderNav(true, null, true); renderNav(false, null, true); return; } // 못 찾으면 원래대로
+      if (!ctx) { renderNav(true, null, true); renderNav(false, null, true); hideAiNativeNav(); return; } // 못 찾으면 원래대로
       saveNavCtx(ctx);
       if (jt !== table) saveNavCtx(ctx, jt); // ▲▼로 원래 게시판 글로 넘어가도 이어지게
     }
     // 저장해 둔 목록은 차단 전에 만들어졌을 수 있음 → 지금 차단 목록으로 다시 거름(현재 글은 유지)
     {
       const bl = blockedNicks();
-      if (bl.size) {
-        const before = ctx.items.length;
-        ctx.items = ctx.items.filter((it) => it.n === cur || !bl.has((it.nick || '').trim()));
-        if (ctx.items.length !== before) saveNavCtx(ctx);
-      }
+      const before = ctx.items.length;
+      ctx.items = ctx.items.filter((it) => it.n === cur || (!bl.has((it.nick || '').trim()) && !isAiKwTitle(it.title || '')));
+      if (ctx.items.length !== before) saveNavCtx(ctx);
     }
     recordListProgress(ctx.listUrl, cur, ctx.progressKey); // 이 목록에서 마지막으로 읽은 글 = 지금 글
     {
@@ -3040,12 +3058,14 @@
       const ok = await extendNav(ctx, +1);
       i = idxOf();
       renderNav(false, ctx.items[i + 1] || null, !ok && !fromSearch);
+      hideAiNativeNav();
     }
     if (!ctx.items[i - 1]) {
       // 1페이지 맨 위면 목록을 연 뒤 올라온 새 글 확인(검색이면 검색 결과 1페이지), 아니면 앞 페이지 불러오기
       const ok = ctx.firstPg > 1 ? await extendNav(ctx, -1) : await refreshTop(ctx);
       i = idxOf();
       renderNav(true, ctx.items[i - 1] || null, !ok && !fromSearch);
+      hideAiNativeNav();
     }
   }
 
